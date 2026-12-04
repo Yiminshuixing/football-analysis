@@ -2,37 +2,37 @@
  {
   "id": 1,
   "n": "1. FC Köln",
-  "elo": 1429.5
+  "elo": 1450.2
  },
  {
   "id": 2,
   "n": "TSG 1899 Hoffenheim",
-  "elo": 1442.5
+  "elo": 1431.3
  },
  {
   "id": 3,
   "n": "Bayer 04 Leverkusen",
-  "elo": 1663.4
+  "elo": 1683.3
  },
  {
   "id": 4,
   "n": "Borussia Dortmund",
-  "elo": 1873.7
+  "elo": 1851.8
  },
  {
   "id": 5,
   "n": "FC Bayern München",
-  "elo": 1932.8
+  "elo": 1915.2
  },
  {
   "id": 7,
   "n": "Hamburger SV",
-  "elo": 1433.1
+  "elo": 1443.7
  },
  {
   "id": 10,
   "n": "VfB Stuttgart",
-  "elo": 1567.2
+  "elo": 1567.5
  },
  {
   "id": 11,
@@ -42,32 +42,32 @@
  {
   "id": 12,
   "n": "SV Werder Bremen",
-  "elo": 1698.3
+  "elo": 1691.7
  },
  {
   "id": 15,
   "n": "1. FSV Mainz 05",
-  "elo": 1436.6
+  "elo": 1439.9
  },
  {
   "id": 16,
   "n": "FC Augsburg",
-  "elo": 1601.7
+  "elo": 1614.6
  },
  {
   "id": 17,
   "n": "SC Freiburg",
-  "elo": 1801.7
+  "elo": 1799.4
  },
  {
   "id": 18,
   "n": "Borussia Mönchengladbach",
-  "elo": 1203.5
+  "elo": 1216.5
  },
  {
   "id": 19,
   "n": "Eintracht Frankfurt",
-  "elo": 1587.4
+  "elo": 1594.1
  },
  {
   "id": 20,
@@ -77,7 +77,7 @@
  {
   "id": 28,
   "n": "1. FC Union Berlin",
-  "elo": 1399.8
+  "elo": 1388.0
  },
  {
   "id": 44,
@@ -87,57 +87,57 @@
  {
   "id": 57,
   "n": "Arsenal FC",
-  "elo": 1940.2
+  "elo": 1919.6
  },
  {
   "id": 58,
   "n": "Aston Villa FC",
-  "elo": 1602.2
+  "elo": 1610.6
  },
  {
   "id": 61,
   "n": "Chelsea FC",
-  "elo": 1554.9
+  "elo": 1547.6
  },
  {
   "id": 62,
   "n": "Everton FC",
-  "elo": 1591.9
+  "elo": 1581.9
  },
  {
   "id": 63,
   "n": "Fulham FC",
-  "elo": 1465.6
+  "elo": 1470.7
  },
  {
   "id": 64,
   "n": "Liverpool FC",
-  "elo": 1764.0
+  "elo": 1761.7
  },
  {
   "id": 65,
   "n": "Manchester City FC",
-  "elo": 1720.8
+  "elo": 1729.2
  },
  {
   "id": 66,
   "n": "Manchester United FC",
-  "elo": 1423.2
+  "elo": 1409.6
  },
  {
   "id": 67,
   "n": "Newcastle United FC",
-  "elo": 1552.2
+  "elo": 1580.4
  },
  {
   "id": 71,
   "n": "Sunderland AFC",
-  "elo": 1450.7
+  "elo": 1439.2
  },
  {
   "id": 73,
   "n": "Tottenham Hotspur FC",
-  "elo": 1567.2
+  "elo": 1574.1
  },
  {
   "id": 76,
@@ -147,47 +147,47 @@
  {
   "id": 77,
   "n": "Athletic Club",
-  "elo": 1550.1
+  "elo": 1547.7
  },
  {
   "id": 78,
   "n": "Club Atlético de Madrid",
-  "elo": 1917.3
+  "elo": 1915.7
  },
  {
   "id": 79,
   "n": "CA Osasuna",
-  "elo": 1396.3
+  "elo": 1403.6
  },
  {
   "id": 80,
   "n": "RCD Espanyol de Barcelona",
-  "elo": 1480.3
+  "elo": 1479.5
  },
  {
   "id": 81,
   "n": "FC Barcelona",
-  "elo": 2156.7
+  "elo": 2163.5
  },
  {
   "id": 82,
   "n": "Getafe CF",
-  "elo": 1386.8
+  "elo": 1394.0
  },
  {
   "id": 86,
   "n": "Real Madrid CF",
-  "elo": 1993.6
+  "elo": 1980.7
  },
  {
   "id": 87,
   "n": "Rayo Vallecano de Madrid",
-  "elo": 1424.9
+  "elo": 1440.4
  },
  {
   "id": 88,
   "n": "Levante UD",
-  "elo": 1472.8
+  "elo": 1454.8
  },
  {
   "id": 89,
@@ -197,97 +197,97 @@
  {
   "id": 90,
   "n": "Real Betis Balompié",
-  "elo": 1731.8
+  "elo": 1711.4
  },
  {
   "id": 92,
   "n": "Real Sociedad de Fútbol",
-  "elo": 1581.0
+  "elo": 1552.7
  },
  {
   "id": 94,
   "n": "Villarreal CF",
-  "elo": 1509.9
+  "elo": 1520.6
  },
  {
   "id": 95,
   "n": "Valencia CF",
-  "elo": 1446.8
+  "elo": 1447.8
  },
  {
   "id": 98,
   "n": "AC Milan",
-  "elo": 1890.2
+  "elo": 1895.7
  },
  {
   "id": 99,
   "n": "ACF Fiorentina",
-  "elo": 1366.2
+  "elo": 1353.9
  },
  {
   "id": 100,
   "n": "AS Roma",
-  "elo": 1968.6
+  "elo": 1969.7
  },
  {
   "id": 102,
   "n": "Atalanta BC",
-  "elo": 1488.8
+  "elo": 1499.0
  },
  {
   "id": 103,
   "n": "Bologna FC 1909",
-  "elo": 1657.7
+  "elo": 1645.3
  },
  {
   "id": 104,
   "n": "Cagliari Calcio",
-  "elo": 1536.0
+  "elo": 1530.2
  },
  {
   "id": 107,
   "n": "Genoa CFC",
-  "elo": 1557.0
+  "elo": 1560.4
  },
  {
   "id": 108,
   "n": "FC Internazionale Milano",
-  "elo": 1970.7
+  "elo": 1965.1
  },
  {
   "id": 109,
   "n": "Juventus FC",
-  "elo": 1646.0
+  "elo": 1640.8
  },
  {
   "id": 110,
   "n": "SS Lazio",
-  "elo": 2014.7
+  "elo": 2017.7
  },
  {
   "id": 112,
   "n": "Parma Calcio 1913",
-  "elo": 1373.3
+  "elo": 1368.7
  },
  {
   "id": 113,
   "n": "SSC Napoli",
-  "elo": 1678.0
+  "elo": 1674.8
  },
  {
   "id": 115,
   "n": "Udinese Calcio",
-  "elo": 1291.8
+  "elo": 1304.8
  },
  {
   "id": 263,
   "n": "Deportivo Alavés",
-  "elo": 1497.0
+  "elo": 1522.4
  },
  {
   "id": 285,
   "n": "Elche CF",
-  "elo": 1484.7
+  "elo": 1481.4
  },
  {
   "id": 298,
@@ -302,27 +302,27 @@
  {
   "id": 341,
   "n": "Leeds United FC",
-  "elo": 1680.9
+  "elo": 1679.7
  },
  {
   "id": 351,
   "n": "Nottingham Forest FC",
-  "elo": 1480.9
+  "elo": 1499.8
  },
  {
   "id": 354,
   "n": "Crystal Palace FC",
-  "elo": 1317.3
+  "elo": 1305.9
  },
  {
   "id": 397,
   "n": "Brighton & Hove Albion FC",
-  "elo": 1806.6
+  "elo": 1777.8
  },
  {
   "id": 402,
   "n": "Brentford FC",
-  "elo": 1706.9
+  "elo": 1723.3
  },
  {
   "id": 450,
@@ -337,7 +337,7 @@
  {
   "id": 471,
   "n": "US Sassuolo Calcio",
-  "elo": 1378.0
+  "elo": 1378.5
  },
  {
   "id": 487,
@@ -347,62 +347,62 @@
  {
   "id": 511,
   "n": "Toulouse FC",
-  "elo": 1616.4
+  "elo": 1627.0
  },
  {
   "id": 512,
   "n": "Stade Brestois 29",
-  "elo": 1689.8
+  "elo": 1705.6
  },
  {
   "id": 516,
   "n": "Olympique de Marseille",
-  "elo": 1657.5
+  "elo": 1658.2
  },
  {
   "id": 519,
   "n": "AJ Auxerre",
-  "elo": 1400.9
+  "elo": 1397.0
  },
  {
   "id": 521,
   "n": "Lille OSC",
-  "elo": 1731.5
+  "elo": 1712.6
  },
  {
   "id": 522,
   "n": "OGC Nice",
-  "elo": 1683.3
+  "elo": 1684.9
  },
  {
   "id": 523,
   "n": "Olympique Lyonnais",
-  "elo": 1704.7
+  "elo": 1693.5
  },
  {
   "id": 524,
   "n": "Paris Saint-Germain FC",
-  "elo": 1931.0
+  "elo": 1936.4
  },
  {
   "id": 525,
   "n": "FC Lorient",
-  "elo": 1559.5
+  "elo": 1560.7
  },
  {
   "id": 529,
   "n": "Stade Rennais FC 1901",
-  "elo": 1613.6
+  "elo": 1604.1
  },
  {
   "id": 532,
   "n": "Angers SCO",
-  "elo": 1342.6
+  "elo": 1331.1
  },
  {
   "id": 533,
   "n": "Le Havre AC",
-  "elo": 1129.2
+  "elo": 1116.8
  },
  {
   "id": 543,
@@ -417,22 +417,22 @@
  {
   "id": 546,
   "n": "Racing Club de Lens",
-  "elo": 1586.7
+  "elo": 1593.5
  },
  {
   "id": 548,
   "n": "AS Monaco FC",
-  "elo": 1678.2
+  "elo": 1690.2
  },
  {
   "id": 558,
   "n": "RC Celta de Vigo",
-  "elo": 1398.5
+  "elo": 1390.4
  },
  {
   "id": 559,
   "n": "Sevilla FC",
-  "elo": 1621.6
+  "elo": 1634.6
  },
  {
   "id": 563,
@@ -442,27 +442,27 @@
  {
   "id": 576,
   "n": "RC Strasbourg Alsace",
-  "elo": 1502.0
+  "elo": 1503.4
  },
  {
   "id": 586,
   "n": "Torino FC",
-  "elo": 1496.0
+  "elo": 1491.1
  },
  {
   "id": 721,
   "n": "RB Leipzig",
-  "elo": 1773.1
+  "elo": 1779.9
  },
  {
   "id": 1044,
   "n": "AFC Bournemouth",
-  "elo": 1685.4
+  "elo": 1693.7
  },
  {
   "id": 1045,
   "n": "Paris FC",
-  "elo": 1751.1
+  "elo": 1741.1
  },
  {
   "id": 1048,
@@ -472,12 +472,12 @@
  {
   "id": 5890,
   "n": "US Lecce",
-  "elo": 1380.3
+  "elo": 1372.3
  },
  {
   "id": 7397,
   "n": "Como 1907",
-  "elo": 1824.9
+  "elo": 1833.4
  },
  {
   "id": 7398,
@@ -2082,71 +2082,71 @@
  {
   "id": 1076,
   "n": "Coventry City FC",
-  "elo": 1440.9
+  "elo": 1456.7
  },
  {
   "id": 322,
   "n": "Hull City AFC",
-  "elo": 1585.0
+  "elo": 1588.7
  },
  {
   "id": 349,
   "n": "Ipswich Town FC",
-  "elo": 1417.5
+  "elo": 1404.1
  },
  {
   "id": 29,
   "n": "SC Paderborn 07",
-  "elo": 1462.2
+  "elo": 1470.5
  },
  {
   "id": 719,
   "n": "SV 07 Elversberg",
-  "elo": 1537.6
+  "elo": 1517.5
  },
  {
   "id": 6,
   "n": "FC Schalke 04",
-  "elo": 1396.4
+  "elo": 1385.6
  },
  {
   "id": 5335,
   "n": "Real Racing Club de Santander",
-  "elo": 1463.2
+  "elo": 1483.2
  },
  {
   "id": 560,
   "n": "RC Deportivo La Coruña",
-  "elo": 1476.7
+  "elo": 1473.1
  },
  {
   "id": 84,
   "n": "Málaga CF",
-  "elo": 1202.0
+  "elo": 1194.6
  },
  {
   "id": 5911,
   "n": "AC Monza",
-  "elo": 1380.8
+  "elo": 1381.7
  },
  {
   "id": 470,
   "n": "Frosinone Calcio",
-  "elo": 1637.7
+  "elo": 1639.6
  },
  {
   "id": 454,
   "n": "Venezia FC",
-  "elo": 1222.6
+  "elo": 1236.7
  },
  {
   "id": 535,
   "n": "Le Mans FC",
-  "elo": 1508.6
+  "elo": 1532.2
  },
  {
   "id": 531,
   "n": "ES Troyes AC",
-  "elo": 1397.5
+  "elo": 1395.8
  }
 ]

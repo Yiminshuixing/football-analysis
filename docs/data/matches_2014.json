@@ -35102,14 +35102,14 @@
   "league_id": 2014,
   "season": "2026-27",
   "utc_date": "2026-12-02 18:00:00.000000",
-  "status": "SCHEDULED",
+  "status": "FINISHED",
   "home_team_id": 92,
   "away_team_id": 86,
   "home_team_name": "Real Sociedad de Fútbol",
   "away_team_name": "Real Madrid CF",
-  "score_home": null,
-  "score_away": null,
-  "winner": null
+  "score_home": 0,
+  "score_away": 4,
+  "winner": "AWAY_TEAM"
  },
  {
   "id": 564856,
@@ -35130,14 +35130,14 @@
   "league_id": 2014,
   "season": "2026-27",
   "utc_date": "2026-12-02 20:30:00.000000",
-  "status": "SCHEDULED",
+  "status": "FINISHED",
   "home_team_id": 81,
   "away_team_id": 78,
   "home_team_name": "FC Barcelona",
   "away_team_name": "Club Atlético de Madrid",
-  "score_home": null,
-  "score_away": null,
-  "winner": null
+  "score_home": 2,
+  "score_away": 1,
+  "winner": "HOME_TEAM"
  },
  {
   "id": 564858,
