@@ -32904,14 +32904,14 @@
   "league_id": 2014,
   "season": "2026-27",
   "utc_date": "2026-12-09 19:00:00.000000",
-  "status": "SCHEDULED",
+  "status": "FINISHED",
   "home_team_id": 87,
   "away_team_id": 77,
   "home_team_name": "Rayo Vallecano de Madrid",
   "away_team_name": "Athletic Club",
   "score_home": 0,
-  "score_away": 0,
-  "winner": "DRAW"
+  "score_away": 5,
+  "winner": "AWAY_TEAM"
  },
  {
   "id": 564699,
