@@ -35886,14 +35886,14 @@
   "league_id": 2021,
   "season": "2026-27",
   "utc_date": "2026-12-14 20:00:00.000000",
-  "status": "SCHEDULED",
+  "status": "FINISHED",
   "home_team_id": 322,
   "away_team_id": 73,
   "home_team_name": "Hull City AFC",
   "away_team_name": "Tottenham Hotspur FC",
-  "score_home": null,
-  "score_away": null,
-  "winner": null
+  "score_home": 2,
+  "score_away": 0,
+  "winner": "HOME_TEAM"
  },
  {
   "id": 560685,
