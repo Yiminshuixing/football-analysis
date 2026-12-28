@@ -17,9 +17,8 @@ const ODDS_API = {
         2019: { sport: 'soccer_italy_serie_a', code: 'I1' },
         2015: { sport: 'soccer_france_ligue_one', code: 'F1' },
     },
-    KEY_STORAGE: 'odds_api_key',        // 只存本机浏览器 localStorage，不进仓库
-    CACHE_KEY: 'live_odds_v1',          // 抓到的实时赔率缓存键前缀（按联赛分开存）
-    STORE_TTL: 24 * 60 * 60 * 1000,     // 缓存 24 小时
+    KEY_STORAGE: 'odds_api_key',        // 已废弃：key 改读 docs/data/odds_config.json，浏览器不再保存
+    CONFIG_FILE: 'odds_config.json',
     MATCH_WINDOW: 36 * 3600 * 1000,     // 同一对阵开赛时间容差（处理改期）
     STOP_WORDS: new Set(['fc', 'afc', 'cf', 'sc', 'ac', 'as', 'ud', 'cd', 'ca', 'rc', 'sv', 'vfb', 'vfl', 'tsg', 'fsv',
         'ssc', 'ss', 'acf', 'ogc', 'aj', 'es', 'us', 'bc', 'rcd', 'club', 'de', 'futbol', 'balompie',
@@ -48,6 +47,7 @@ const state = {
     homeTeam: null,
     awayTeam: null,
     oddsAliases: null,
+    oddsConfig: null,
 };
 
 // ====== 缓存 ======
@@ -167,56 +167,20 @@ function extractLiveOdds(ev) {
     }
     return rec;
 }
-function getOddsApiKey(force) {
-    try {
-        if (!force) {
-            const k = localStorage.getItem(ODDS_API.KEY_STORAGE);
-            if (k && k.trim()) return k.trim();
-        }
-    } catch {}
-    let k = null;
-    if (typeof prompt === 'function') {
-        k = prompt('请输入 The Odds API key（免费申请：the-odds-api.com）\n只保存在本机浏览器，不会上传或提交到仓库。');
+/** API key 从仓库配置 docs/data/odds_config.json 读取（随仓库提交，浏览器不保存 key） */
+async function getOddsApiKey() {
+    if (!state.oddsConfig) {
+        try { state.oddsConfig = await fetchJSON(`${CONFIG.DATA_PATH}/${ODDS_API.CONFIG_FILE}`); }
+        catch { state.oddsConfig = {}; }
     }
-    if (!k || !k.trim()) return null;
-    k = k.trim();
-    try { localStorage.setItem(ODDS_API.KEY_STORAGE, k); } catch {}
-    return k;
+    const k = state.oddsConfig && state.oddsConfig.api_key;
+    return (typeof k === 'string' && k.trim()) ? k.trim() : null;
 }
 function setOddsStatus(text, cls) {
     const el = document.getElementById('oddsStatus');
     if (!el) return;
     el.textContent = text || '';
     el.className = 'odds-status' + (cls ? ' ' + cls : '');
-}
-function liveOddsStorageKey(leagueId) { return 'fc_' + CONFIG.CACHE_VERSION + '_' + ODDS_API.CACHE_KEY + '_' + leagueId; }
-function loadLiveOddsStore(leagueId) {
-    try {
-        const raw = localStorage.getItem(liveOddsStorageKey(leagueId));
-        if (!raw) return null;
-        const item = JSON.parse(raw);
-        if (!item || !item.odds || Date.now() - item.ts > ODDS_API.STORE_TTL) return null;
-        return item;
-    } catch { return null; }
-}
-function saveLiveOddsStore(leagueId, oddsById) {
-    try {
-        localStorage.setItem(liveOddsStorageKey(leagueId), JSON.stringify({
-            ts: Date.now(), updatedAt: new Date().toISOString(), odds: oddsById,
-        }));
-    } catch {}
-}
-/** 把缓存的实时赔率写回当前联赛未开赛比赛，返回写入场次 */
-function applyStoredLiveOdds(leagueId) {
-    const store = loadLiveOddsStore(leagueId);
-    if (!store) return 0;
-    let n = 0;
-    for (const m of state.currentMatches) {
-        if (m.status === 'FINISHED') continue;
-        const rec = store.odds[m.id];
-        if (rec) { Object.assign(m, rec); n++; }
-    }
-    return n;
 }
 function fmtShortTime(iso) {
     const d = new Date(iso);
@@ -232,7 +196,7 @@ async function ensureOddsAliases() {
     return state.oddsAliases;
 }
 
-/** 按钮：抓取当前联赛未开赛比赛的实时赔率（1 credit/次），写入内存 + 本机缓存 */
+/** 按钮：抓取当前联赛未开赛比赛的实时赔率（1 credit/次），写入当前页面内存（不存浏览器） */
 async function fetchLiveOdds() {
     const leagueId = state.currentLeagueId;
     if (!leagueId) { setOddsStatus('请先选择联赛', 'err'); return; }
@@ -240,8 +204,8 @@ async function fetchLiveOdds() {
     if (!meta) { setOddsStatus('该联赛不支持实时赔率抓取', 'err'); return; }
     if (!state.currentMatches || !state.currentMatches.length) { setOddsStatus('赛程尚未加载完成', 'err'); return; }
 
-    const key = getOddsApiKey();
-    if (!key) { setOddsStatus('未填写 API key，已取消抓取', 'err'); return; }
+    const key = await getOddsApiKey();
+    if (!key) { setOddsStatus('未配置 API key：请在 docs/data/odds_config.json 填写 api_key', 'err'); return; }
 
     const btn = document.getElementById('fetchOddsBtn');
     if (btn) btn.disabled = true;
@@ -250,8 +214,7 @@ async function fetchLiveOdds() {
         const url = `${ODDS_API.BASE}/${meta.sport}/odds/?apiKey=${encodeURIComponent(key)}&regions=eu&markets=h2h&oddsFormat=decimal`;
         const resp = await fetch(url);
         if (resp.status === 401 || resp.status === 403) {
-            try { localStorage.removeItem(ODDS_API.KEY_STORAGE); } catch {}
-            throw new Error(`API key 无效或已失效（HTTP ${resp.status}），请重新点击按钮填写`);
+            throw new Error(`API key 无效或已失效（HTTP ${resp.status}），请检查 docs/data/odds_config.json`);
         }
         if (resp.status === 429) throw new Error('本月免费额度已用完（HTTP 429）');
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -286,9 +249,8 @@ async function fetchLiveOdds() {
         }
 
         for (const m of upcoming) if (oddsById[m.id]) Object.assign(m, oddsById[m.id]);
-        saveLiveOddsStore(leagueId, oddsById);
 
-        const parts = [`✅ 已更新 ${matched} 场未开赛赔率（${fmtShortTime(new Date().toISOString())}）`];
+        const parts = [`✅ 已更新 ${matched} 场未开赛赔率（${fmtShortTime(new Date().toISOString())}，仅当前页面）`];
         if (skipped) parts.push(`${skipped} 场未匹配`);
         if (remaining != null && remaining !== '') parts.push(`本月剩余额度 ${remaining}`);
         if (!matched) parts.push('没有可匹配的未开赛比赛（赛程可能已过期，请先更新数据）');
@@ -362,8 +324,6 @@ async function onLeagueChange() {
     try {
         state.currentLeagueId = leagueId;
         state.currentMatches = await loadMatches(leagueId);
-        const liveApplied = applyStoredLiveOdds(leagueId);
-        const store = loadLiveOddsStore(leagueId);
 
         const teamIds = new Set();
         for (const m of state.currentMatches) {
@@ -382,10 +342,12 @@ async function onLeagueChange() {
 
         info.textContent = `✅ ${league ? league.name : ''} — ${state.currentTeamList.length} 支球队，${state.currentMatches.length} 场比赛`;
         if (toolbar) toolbar.style.display = 'flex';
-        if (liveApplied && store) {
-            setOddsStatus(`已载入 ${liveApplied} 场实时赔率（抓取于 ${fmtShortTime(store.updatedAt)}，可重新抓取刷新）`);
+        const liveInJson = state.currentMatches.filter(m => m.status !== 'FINISHED' && m.live_avg_h != null);
+        if (liveInJson.length) {
+            const upd = liveInJson.map(m => m.live_updated).filter(Boolean).sort().pop();
+            setOddsStatus(`赛程已含 ${liveInJson.length} 场实时赔率${upd ? '（更新于 ' + fmtShortTime(upd) + '）' : ''}；点按钮可按需刷新（仅当前页面）`);
         } else {
-            setOddsStatus('未开赛赔率：需要时点左侧按钮抓取（每联赛 1 次免费额度）');
+            setOddsStatus('未开赛赔率：点按钮按需抓取（仅当前页面；写入仓库 JSON 请运行 python tools/fetch_upcoming_odds.py）');
         }
         document.getElementById('inputArea').style.display = 'block';
         document.getElementById('homeInput').value = '';

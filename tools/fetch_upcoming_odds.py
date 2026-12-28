@@ -18,8 +18,9 @@
   python3 tools/fetch_upcoming_odds.py --offline  # 用 data/raw_odds_api/*.json 缓存（不耗额度）
   python3 tools/fetch_upcoming_odds.py --save-raw # 保存原始响应到 data/raw_odds_api/
 
-API key 读取顺序：--key > 环境变量 ODDS_API_KEY > 仓库根 .odds_api_key（已 gitignore）
+API key 读取顺序：--key > 环境变量 ODDS_API_KEY > docs/data/odds_config.json（随仓库提交，前端按钮共用）> 仓库根 .odds_api_key（已 gitignore）
 免费层额度：500 credits/月；h2h × 1 region = 1 credit/联赛 → 五大联赛每轮 5 credits。
+默认行为：抓取五大联赛未开赛赔率并写回 docs/data/matches_*.json 与 data/matches_*.json（写仓库 JSON）。
 """
 import argparse
 import json
@@ -266,21 +267,34 @@ def main() -> int:
     ap.add_argument("--markets", default="h2h", help="h2h 或 h2h,totals（每多一个市场多 1 credit/联赛）")
     ap.add_argument("--regions", default="eu", help="bookmaker 区域，默认 eu（含 pinnacle）")
     ap.add_argument("--days", type=int, default=0, help="只处理未来 N 天内的比赛（0=不限）")
+    ap.add_argument("--leagues", default="", help="只抓指定联赛 ID（逗号分隔，如 2021,2014；留空=全部五大联赛）")
     args = ap.parse_args()
 
+    only = {int(x) for x in args.leagues.replace(" ", "").split(",") if x} if args.leagues else set()
+
     key = (args.key or os.environ.get("ODDS_API_KEY", "")).strip()
+    if not key and not args.offline:
+        # 与前端按钮共用同一份配置：docs/data/odds_config.json（随仓库提交）
+        cfg = DOCS / "odds_config.json"
+        if cfg.exists():
+            try:
+                key = (json.loads(cfg.read_text(encoding="utf-8")).get("api_key") or "").strip()
+            except Exception:
+                key = ""
     if not key and not args.offline:
         kf = ROOT / ".odds_api_key"
         if kf.exists():
             key = kf.read_text(encoding="utf-8").strip()
     if not key and not args.offline:
-        print("⚠️ 未配置 ODDS_API_KEY（环境变量或 .odds_api_key），跳过实时赔率抓取。")
+        print("⚠️ 未配置 The Odds API key（docs/data/odds_config.json / ODDS_API_KEY / .odds_api_key），跳过实时赔率抓取。")
         return 0
 
     now = datetime.now(timezone.utc)
     quota = None
     total_matched = total_events = 0
     for lid, (sport, code) in SPORTS.items():
+        if only and lid not in only:
+            continue
         path = DOCS / f"matches_{lid}.json"
         matches = json.loads(path.read_text(encoding="utf-8"))
         removed = strip_finished(matches)

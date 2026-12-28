@@ -78,7 +78,8 @@
             </div>
             <div style="font-size:0.78rem;color:var(--text-secondary);margin:-4px 0 6px">
                 概率优先取市场赔率（Pinnacle 收盘 → 平均收盘 → 开盘 → 实时 → 你填的赔率）；都留空则用射正泊松 + Elo 模型兜底。<br>
-                未开赛比赛没有赔率时，点上方 <strong>🔄 抓取本联赛未开赛赔率</strong> 拉取当前盘口（The Odds API 免费层，每联赛 1 次额度）。
+                未开赛比赛没有赔率时，点上方 <strong>🔄 抓取本联赛未开赛赔率</strong> 拉取当前盘口（The Odds API 免费层，每联赛 1 次额度；结果只作用于当前页面）。<br>
+                想把抓到的赔率存进仓库 JSON：本地运行 <code>python tools/fetch_upcoming_odds.py</code>，或在 GitHub Actions 手动运行「抓取未开赛赔率并写入仓库」。
             </div>
 
             <button class="btn btn-primary" id="predictBtn" onclick="doPredict()" style="margin-top:8px" disabled>

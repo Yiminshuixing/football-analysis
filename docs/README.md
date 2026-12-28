@@ -39,10 +39,11 @@ FOOTBALL_API_KEY=xxx python3 backend/data/league_data_updater.py
 #     原始 CSV 缓存在 data/raw_football_data/，加 --fetch 会重新下载；脚本幂等
 python3 tools/merge_odds_csv.py
 
-# 1c. （可选，手动）抓取未开赛比赛实时赔率并写入 live_* 字段；CI 不自动跑
-#     页面上的「🔄 抓取本联赛未开赛赔率」按钮已可按需抓取（结果只存本机浏览器），脚本用于批量/离线
-#     key 放环境变量 ODDS_API_KEY 或仓库根 .odds_api_key（已 gitignore）；--offline 用缓存不耗额度
-ODDS_API_KEY=xxx python3 tools/fetch_upcoming_odds.py
+# 1c. （可选，手动）抓取未开赛比赛实时赔率并写入 live_* 字段（docs/data 与 data/ 双写）；CI 不自动定时跑
+#     页面上的「🔄 抓取本联赛未开赛赔率」按钮只作用于当前页面；要让仓库 JSON 带上最新赔率就跑本脚本
+#     key 读 docs/data/odds_config.json（随仓库提交），也可用 --key / 环境变量 ODDS_API_KEY 覆盖；--offline 用缓存不耗额度
+python3 tools/fetch_upcoming_odds.py            # 五大联赛全部（5 credits）
+python3 tools/fetch_upcoming_odds.py --leagues 2021,2014   # 只抓指定联赛
 
 # 2. 校验数据一致性（失败退出码 1，CI 也会跑）
 python3 tools/validate_data.py
@@ -63,6 +64,8 @@ git push
 - `team_names.json` — 中英文队名映射（145 队全覆盖）
 - `matches_{leagueId}.json` — 各联赛比赛数据（含射正/射门等扩展统计；完整赔率：开盘/收盘 Avg、B365、Pinnacle、Max，大小球 2.5，亚盘，英超裁判；未开赛比赛含实时赔率 `live_pin_*` / `live_avg_*` / `live_books` / `live_updated`）
 - `matches_2023..2027.json` — 国际赛事/世界杯数据（保留，不参与五大联赛预测）
+- `odds_aliases.json` — The Odds API 队名 → 规范队名别名表（96 条，页面按钮与抓取脚本共用）
+- `odds_config.json` — The Odds API key 与默认参数（随仓库提交，页面按钮与抓取脚本共用；仓库公开时 key 亦公开，注意轮换）
 
 ## 技术栈
 
@@ -77,7 +80,7 @@ git push
 - ✅ 5 个联赛支持（英超、德甲、西甲、意甲、法甲；已移除中超）
 - ✅ 中文/英文球队搜索
 - ✅ **市场优先**：概率取收盘 Pinnacle → 平均收盘 → Pinnacle 开盘 → 平均开盘 → 实时 Pinnacle → 实时平均 → 用户输入赔率 → 模型兜底；市场隐含比分由 1x2 概率反解泊松参数
-- ✅ **🔄 抓取本联赛未开赛赔率** 按钮：选好联赛后按需点击，浏览器直连 The Odds API（每联赛 1 credit），匹配未开赛比赛并缓存到本机 localStorage 24 小时；API key 首次输入后只存本机浏览器（`odds_api_key`），状态栏显示匹配场次与剩余额度
+- ✅ **🔄 抓取本联赛未开赛赔率** 按钮：选好联赛后按需点击，浏览器直连 The Odds API（每联赛 1 credit），匹配未开赛比赛并更新当前页面（不在浏览器保存 key 或赔率）；API key 读仓库里的 `docs/data/odds_config.json`；状态栏显示匹配场次与剩余额度。抓到的赔率要写进仓库 JSON，运行 `python tools/fetch_upcoming_odds.py` 或手动触发 GitHub Actions「抓取未开赛赔率并写入仓库」
 - ✅ 射正泊松 + Elo 融合模型（无赔率时兜底，并作为独立视角展示）
 - ✅ Dixon-Coles ρ 校正 + 温度校准
 - ✅ 赔率去水分析 + 价值提示

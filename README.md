@@ -158,12 +158,12 @@ football-analysis/
 
 赔率用比例法去水；比分分布与 xG 由去水后的 1x2 概率反解泊松参数（牛顿法，ρ 取联赛值），拟合残差 < 1e-4。模型（Poisson + Elo）始终独立计算并在详情中展示，赔率分析卡片同时给出“最终概率 / 模型独立概率 / 你输入的赔率隐含概率”三种口径。
 
-实时赔率有两条路，互不依赖：
+实时赔率有两条路：
 
-- **页面按钮（推荐，按需）**：选好联赛后点 **🔄 抓取本联赛未开赛赔率**，浏览器直接请求 The Odds API（当前联赛 1 credit），按 `docs/data/odds_aliases.json` 的队名别名表匹配到未开赛比赛，写入内存并缓存到本机 localStorage 24 小时；刷新页面/重选联赛会自动载入缓存。API key 首次点击时输入，只存本机浏览器 localStorage（`odds_api_key`），不进仓库；状态栏会显示匹配场次与剩余额度。
-- **脚本（可选，手动/离线批量）**：`tools/fetch_upcoming_odds.py` 把实时赔率写进 `SCHEDULED` 比赛的 `live_*` 字段（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`）。**GitHub Actions 不再自动抓取赔率**，需要时本地手动跑。已完赛比赛自动清理 `live_*`，由收盘赔率接管。
+- **页面按钮（按需，只作用于当前页面）**：选好联赛后点 **🔄 抓取本联赛未开赛赔率**，浏览器直接请求 The Odds API（当前联赛 1 credit），按 `docs/data/odds_aliases.json` 的队名别名表匹配到未开赛比赛，只更新当前页面内存，**不在浏览器保存 key 或赔率**。API key 来自仓库文件 `docs/data/odds_config.json`（随仓库提交，浏览器只读）。状态栏会显示匹配场次与剩余额度。
+- **脚本（写入仓库 JSON）**：`tools/fetch_upcoming_odds.py` 抓五大联赛并把实时赔率写回 `docs/data/matches_*.json` 与 `data/matches_*.json`（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`），已完赛比赛自动清理 `live_*`。本地跑：`python tools/fetch_upcoming_odds.py`（`--leagues 2021,2014` 只抓指定联赛）；也可在 GitHub Actions 里手动触发 **抓取未开赛赔率并写入仓库** workflow（`workflow_dispatch`，不设定时）。
 
-数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛。脚本的 API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → 仓库根 `.odds_api_key`（已 gitignore）。
+数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛。API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → `docs/data/odds_config.json` → 仓库根 `.odds_api_key`（已 gitignore）。⚠️ 仓库公开时 `odds_config.json` 里的 key 也是公开的，注意轮换。
 
 ### Poisson 模型（v3）
 - **基准**：每个联赛从历史已完赛比赛统计 主场/客场 每队场均进球（≈1.55 / 1.15）与场均射正（≈4.8 / 4.1）

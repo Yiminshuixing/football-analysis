@@ -1,0 +1,60 @@
+name: 抓取未开赛赔率并写入仓库
+
+# 仅手动触发（workflow_dispatch），不做定时抓取。
+# 抓到的实时赔率由 tools/fetch_upcoming_odds.py 写入 docs/data/matches_*.json 与 data/matches_*.json 并提交。
+# API key 读 docs/data/odds_config.json（随仓库提交），无需额外 secret。
+on:
+  workflow_dispatch:
+    inputs:
+      markets:
+        description: '市场：h2h（默认，1 credit/联赛）或 h2h,totals（2 credits/联赛）'
+        required: false
+        default: 'h2h'
+      leagues:
+        description: '只抓指定联赛 ID，逗号分隔（如 2021,2014）；留空 = 五大联赛全部'
+        required: false
+        default: ''
+
+jobs:
+  odds:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 抓取未开赛比赛实时赔率并写入 JSON
+        run: |
+          python3 tools/fetch_upcoming_odds.py --markets "${{ inputs.markets }}" --leagues "${{ inputs.leagues }}"
+
+      - name: 校验数据
+        run: python3 tools/validate_data.py
+
+      - name: 检查是否有变化
+        id: check
+        run: |
+          if [ -n "$(git status --porcelain docs/data/ data/matches_*.json)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 提交并推送实时赔率
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          git config user.name "联赛数据机器人"
+          git config user.email "bot@football-analysis"
+          N=$(git status --porcelain docs/data/ | grep -c '^ M' || true)
+          git add docs/data/ data/matches_*.json
+          git commit -m "auto: 更新未开赛实时赔率（${N} 个文件）"
+          git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
+          git push

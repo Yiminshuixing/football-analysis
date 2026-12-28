@@ -1,0 +1,6 @@
+{
+  "api_key": "efc0bf96ed9d8255c706f2185a15e42e",
+  "regions": "eu",
+  "markets": "h2h",
+  "note": "The Odds API 免费层 key（500 credits/月）。页面「抓取本联赛未开赛赔率」按钮与 tools/fetch_upcoming_odds.py 共用此文件；修改后重新提交即可生效。注意：仓库公开则此 key 公开，请按需轮换。"
+}
