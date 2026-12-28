@@ -211,7 +211,7 @@ function renderFetchedOdds(items, skipped) {
     items.sort((a, b) => (parseUtcMs(a.match.utc_date) || 0) - (parseUtcMs(b.match.utc_date) || 0));
     const title = document.createElement('div');
     title.className = 'odds-fetched-title';
-    title.textContent = `本次抓到的比赛（${items.length} 场${skipped ? `，另有 ${skipped} 场未匹配` : ''}）`;
+    title.textContent = `本次抓到的比赛（${items.length} 场${skipped ? `，另有 ${skipped} 场未匹配` : ''}）· 点击任意一场自动填入主客队`;
     box.appendChild(title);
     for (const { match: m, rec } of items) {
         const usePin = rec.live_pin_h != null;
@@ -221,6 +221,7 @@ function renderFetchedOdds(items, skipped) {
         if (![h, d, a].every(x => typeof x === 'number' && isFinite(x))) continue;
         const row = document.createElement('div');
         row.className = 'odds-fetched-item';
+        row.onclick = () => pickTeamsFromList(m, row);
         const teams = document.createElement('span');
         teams.className = 'of-teams';
         teams.textContent = `${teamShort(m.home_team_id)} vs ${teamShort(m.away_team_id)}`;
@@ -238,6 +239,36 @@ function renderFetchedOdds(items, skipped) {
         box.appendChild(row);
     }
     box.style.display = 'block';
+}
+/** 点击抓赔率列表里的一场：自动填入下方主队/客队并启用预测按钮 */
+function pickTeamsFromList(m, row) {
+    const mk = (tid) => {
+        const t = state.teamsById[tid];
+        if (!t) return null;
+        const c = cnName(t.n);
+        return { id: tid, name: t.n, cnName: c || '', display: c ? `${c}（${t.n}）` : t.n };
+    };
+    const ht = mk(m.home_team_id), at = mk(m.away_team_id);
+    if (!ht || !at) return;
+    state.homeTeam = ht;
+    state.awayTeam = at;
+    const hi = document.getElementById('homeInput');
+    const ai = document.getElementById('awayInput');
+    if (hi) hi.value = ht.display || ht.name;
+    if (ai) ai.value = at.display || at.name;
+    const hs = document.getElementById('homeSuggestions');
+    const as = document.getElementById('awaySuggestions');
+    if (hs && hs.classList) hs.classList.remove('show');
+    if (as && as.classList) as.classList.remove('show');
+    updateBtn();
+    const box = document.getElementById('oddsFetched');
+    if (box && box.querySelectorAll) {
+        for (const el of box.querySelectorAll('.odds-fetched-item')) {
+            if (el.classList) el.classList.toggle('selected', el === row);
+        }
+    }
+    const ia = document.getElementById('inputArea');
+    if (ia && ia.scrollIntoView) ia.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 /** 按钮：抓取当前联赛未开赛比赛的实时赔率（1 credit/次），写入当前页面内存（不存浏览器） */
 async function fetchLiveOdds() {

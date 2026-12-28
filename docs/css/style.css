@@ -178,7 +178,10 @@ body {
 .odds-status.err { color: var(--danger); }
 .odds-fetched { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); max-height: 280px; overflow-y: auto; }
 .odds-fetched-title { font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 6px; }
-.odds-fetched-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.82rem; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.odds-fetched-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.82rem; padding: 5px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.odds-fetched-item:hover { background: #f1f5fb; }
+.odds-fetched-item.selected { background: #e8f0fe; }
+.odds-fetched-item.selected .of-teams { color: var(--primary); }
 .odds-fetched-item:last-child { border-bottom: none; }
 .of-teams { flex: 1 1 160px; font-weight: 500; }
 .of-time { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
