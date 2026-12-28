@@ -6,7 +6,9 @@ from typing import Optional, List
 from sqlalchemy.orm import Session
 
 from backend.database import Match, Prediction, Team, League, get_db_sync
-from backend.models.poisson import PoissonPredictor
+from backend.models.poisson import (
+    PoissonPredictor, market_from_extra, market_implied_poisson,
+)
 from backend.models.elo import EloRating
 from backend.config import settings
 
@@ -103,11 +105,46 @@ class PredictionService:
         max_prob = max(home_win, draw, away_win)
         confidence = round(max_prob * 100, 1)
 
+        # ---------- 市场优先（收盘 Pinnacle → 收盘 Avg → 开盘 Pinnacle → 开盘 Avg → 模型兜底）----------
+        model_prediction = {
+            "home_win_prob": round(home_win, 4),
+            "draw_prob": round(draw, 4),
+            "away_win_prob": round(away_win, 4),
+            "predicted_home_score": predicted_home,
+            "predicted_away_score": predicted_away,
+            "confidence": confidence,
+            "xg_mode": poisson_result.get("xg_mode"),
+        }
+        market = market_from_extra(match.extra_data)
+        prediction_source = {
+            "type": "model", "key": "model",
+            "label": "射正泊松 + Elo 模型" if poisson_result.get("xg_mode") == "shots" else "进球泊松回退 + Elo 模型",
+            "odds": None, "overround": None,
+        }
+        final_poisson = poisson_result
+        if market:
+            implied = market_implied_poisson(market["probs"], lp["dixon_coles_rho"])
+            home_win, draw, away_win = market["probs"]
+            predicted_home = implied["predicted_home_score"]
+            predicted_away = implied["predicted_away_score"]
+            predicted_outcome = ("HOME" if home_win > draw and home_win > away_win
+                                 else "AWAY" if away_win > home_win and away_win > draw else "DRAW")
+            confidence = round(max(home_win, draw, away_win) * 100, 1)
+            final_poisson = implied
+            prediction_source = {
+                "type": "market", "key": market["source"], "label": market["label"],
+                "odds": market["odds"], "overround": round(market["overround"], 4),
+            }
+
         model_details = {
             "poisson": poisson_result,
             "elo": elo_result,
             "weights": {"poisson": poisson_weight, "elo": elo_weight},
             "xg_mode": poisson_result.get("xg_mode"),
+            "prediction_source": prediction_source,
+            "market": market,
+            "implied_poisson": final_poisson if market else None,
+            "model_prediction": model_prediction,
             "league_params": {
                 "elo_home_advantage": elo_hfa,
                 "dixon_coles_rho": lp["dixon_coles_rho"],
@@ -133,6 +170,8 @@ class PredictionService:
             "predicted_away_score": predicted_away,
             "predicted_outcome": predicted_outcome,
             "confidence": confidence,
+            "prediction_source": prediction_source,
+            "model_prediction": model_prediction,
             "league_name": league_name,
             "match_date": match.utc_date,
             "model_details": model_details,

@@ -29,6 +29,146 @@ def _clip_xg(x: float) -> float:
     return max(0.3, min(x, 5.0))
 
 
+# ============================================================
+# 市场优先：赔率去水 + 由 1x2 概率反解泊松参数（与 docs/js/models.js 同口径）
+# ============================================================
+# 优先级：Pinnacle 收盘 → 市场平均收盘 → Pinnacle 开盘 → 市场平均开盘
+MARKET_SOURCES = [
+    ("pin_c", "Pinnacle 收盘赔率", ("pin_c_h", "pin_c_d", "pin_c_a")),
+    ("avg_c", "市场平均收盘赔率", ("odds_c_h", "odds_c_d", "odds_c_a")),
+    ("pin_o", "Pinnacle 开盘赔率", ("pin_h", "pin_d", "pin_a")),
+    ("avg_o", "市场平均开盘赔率", ("odds_h", "odds_d", "odds_a")),
+]
+
+
+def fair_probs(h, d, a):
+    """比例法去水：返回归一化的 [主胜, 平局, 客胜] 概率；非法赔率返回 None"""
+    try:
+        vals = [float(h), float(d), float(a)]
+    except (TypeError, ValueError):
+        return None
+    if not all(v > 1 for v in vals):
+        return None
+    inv = [1.0 / v for v in vals]
+    s = sum(inv)
+    return [x / s for x in inv] if s > 0 else None
+
+
+def _dc_grid(home_xg: float, away_xg: float, rho: float, max_goals: int = 10):
+    """Dixon-Coles 比分网格：返回 (hw, dr, aw, best_score, sorted_scores)"""
+    grid = {}
+    total = 0.0
+    for hh in range(max_goals + 1):
+        for aa in range(max_goals + 1):
+            p = poisson.pmf(hh, home_xg) * poisson.pmf(aa, away_xg)
+            if p <= 0.0005:
+                continue
+            tau = 1.0
+            if hh <= 1 and aa <= 1:
+                if hh == 0 and aa == 0:
+                    tau = 1.0 - home_xg * away_xg * rho
+                elif hh == 0 and aa == 1:
+                    tau = 1.0 + home_xg * rho
+                elif hh == 1 and aa == 0:
+                    tau = 1.0 + away_xg * rho
+                else:
+                    tau = 1.0 - rho
+                tau = max(tau, 0.01)
+            q = p * tau
+            grid[(hh, aa)] = q
+            total += q
+    if total <= 0:
+        return 0.0, 0.0, 0.0, (0, 0), []
+    hw = float(sum(q for (hh, aa), q in grid.items() if hh > aa) / total)
+    dr = float(sum(q for (hh, aa), q in grid.items() if hh == aa) / total)
+    aw = float(sum(q for (hh, aa), q in grid.items() if hh < aa) / total)
+    best = max(grid, key=grid.get)
+    top = sorted(grid.items(), key=lambda x: x[1], reverse=True)[:10]
+    return hw, dr, aw, (int(best[0]), int(best[1])), [(k, float(v / total)) for k, v in top]
+
+
+def _dc_probs_1x2(home_xg: float, away_xg: float, rho: float):
+    hw, dr, aw, _, _ = _dc_grid(home_xg, away_xg, rho)
+    return hw, dr, aw
+
+
+def fit_xg_from_probs(target, rho: float):
+    """由市场 1x2 概率反解 (λ主, λ客)：2 个未知数、2 个独立方程，牛顿法数值求导"""
+    lh, la = 1.45, 1.15
+    eps = 1e-4
+    for _ in range(60):
+        cur = _dc_probs_1x2(lh, la, rho)
+        e0, e1 = cur[0] - target[0], cur[1] - target[1]
+        if abs(e0) < 1e-6 and abs(e1) < 1e-6:
+            break
+        fh = _dc_probs_1x2(lh + eps, la, rho)
+        fa = _dc_probs_1x2(lh, la + eps, rho)
+        j00, j01 = (fh[0] - cur[0]) / eps, (fa[0] - cur[0]) / eps
+        j10, j11 = (fh[1] - cur[1]) / eps, (fa[1] - cur[1]) / eps
+        det = j00 * j11 - j01 * j10
+        if abs(det) < 1e-12:
+            break
+        dlh = (j11 * e0 - j01 * e1) / det
+        dla = (-j10 * e0 + j00 * e1) / det
+        lh = float(min(max(lh - 0.8 * max(-0.6, min(0.6, dlh)), 0.12), 6.0))
+        la = float(min(max(la - 0.8 * max(-0.6, min(0.6, dla)), 0.12), 6.0))
+    return float(lh), float(la)
+
+
+def market_implied_poisson(probs, rho: float) -> dict:
+    """市场隐含泊松结果：胜平负概率直接用市场去水概率，比分分布用反解出的 λ 生成"""
+    lh, la = fit_xg_from_probs(probs, rho)
+    _, _, _, best, top = _dc_grid(lh, la, rho)
+    return {
+        "home_win_prob": round(probs[0], 4),
+        "draw_prob": round(probs[1], 4),
+        "away_win_prob": round(probs[2], 4),
+        "predicted_home_score": best[0],
+        "predicted_away_score": best[1],
+        "home_xg": round(float(lh), 2),
+        "away_xg": round(float(la), 2),
+        "xg_mode": "market",
+        "score_probabilities": [
+            {"home": int(hh), "away": int(aa), "probability": round(float(p), 4)} for (hh, aa), p in top
+        ],
+        "model": "market_implied_poisson",
+    }
+
+
+def market_from_odds(h, d, a, source: str = "user", label: str = "你输入的赔率（去水）"):
+    probs = fair_probs(h, d, a)
+    if not probs:
+        return None
+    return {
+        "source": source, "label": label, "type": "market",
+        "odds": [float(h), float(d), float(a)], "probs": probs,
+        "overround": 1.0 / float(h) + 1.0 / float(d) + 1.0 / float(a),
+    }
+
+
+def market_from_extra(extra):
+    """从比赛 extra_data（dict 或 JSON 字符串）按优先级取市场赔率"""
+    if not extra:
+        return None
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except Exception:
+            return None
+    if not isinstance(extra, dict):
+        return None
+    for key, label, fields in MARKET_SOURCES:
+        try:
+            vals = [float(extra.get(f)) for f in fields]
+        except (TypeError, ValueError):
+            continue
+        if all(v > 1 for v in vals):
+            m = market_from_odds(vals[0], vals[1], vals[2], source=key, label=label)
+            if m:
+                return m
+    return None
+
+
 def _parse_shots(extra_data) -> Optional[Tuple[float, float]]:
     """从 extra_data 中解析 (HST, AST) 射正；没有则 None"""
     if not extra_data:

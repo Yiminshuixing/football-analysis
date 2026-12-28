@@ -269,6 +269,133 @@ class PoissonPredictor {
 }
 
 // ==============================
+// 2b. 市场优先：赔率去水 + 由 1x2 概率反推泊松参数（市场隐含比分）
+// ==============================
+// 优先级：Pinnacle 收盘 → 市场平均收盘 → Pinnacle 开盘 → 市场平均开盘
+const MARKET_SOURCES = [
+    { key: 'pin_c', label: 'Pinnacle 收盘赔率', h: 'pin_c_h', d: 'pin_c_d', a: 'pin_c_a' },
+    { key: 'avg_c', label: '市场平均收盘赔率', h: 'odds_c_h', d: 'odds_c_d', a: 'odds_c_a' },
+    { key: 'pin_o', label: 'Pinnacle 开盘赔率', h: 'pin_h', d: 'pin_d', a: 'pin_a' },
+    { key: 'avg_o', label: '市场平均开盘赔率', h: 'odds_h', d: 'odds_d', a: 'odds_a' },
+];
+
+const MarketOdds = {
+    /** 比例法去水：返回三项归一化概率 */
+    fairProbs(h, d, a) {
+        const inv = [h, d, a].map(o => (o > 0 ? 1 / o : 0));
+        const s = inv[0] + inv[1] + inv[2];
+        return s > 0 ? inv.map(x => x / s) : null;
+    },
+    /** 从一场比赛记录（含赔率字段）按优先级取市场赔率 */
+    fromMatch(match) {
+        if (!match) return null;
+        for (const src of MARKET_SOURCES) {
+            const h = match[src.h], d = match[src.d], a = match[src.a];
+            if (h > 1 && d > 1 && a > 1) {
+                const probs = this.fairProbs(h, d, a);
+                if (!probs) continue;
+                return {
+                    source: src.key, label: src.label, type: 'market',
+                    odds: [h, d, a], probs,
+                    overround: 1 / h + 1 / d + 1 / a,
+                };
+            }
+        }
+        return null;
+    },
+    /** 用户输入的赔率（去水后作为市场概率） */
+    fromUserOdds(h, d, a) {
+        if (!(h > 1 && d > 1 && a > 1)) return null;
+        const probs = this.fairProbs(h, d, a);
+        if (!probs) return null;
+        return {
+            source: 'user', label: '你输入的赔率（去水）', type: 'market',
+            odds: [h, d, a], probs,
+            overround: 1 / h + 1 / d + 1 / a,
+        };
+    },
+};
+
+/** 给定 (λ主, λ客, ρ) 生成 Dixon-Coles 比分分布与胜平负概率 */
+function buildScoreGrid(homeXg, awayXg, rho, maxGoals = 10) {
+    const adj = {};
+    let total = 0;
+    for (let h = 0; h <= maxGoals; h++) {
+        for (let a = 0; a <= maxGoals; a++) {
+            let p = poissonPMF(h, homeXg) * poissonPMF(a, awayXg);
+            if (p <= 0.0005) continue;
+            let tau = 1.0;
+            if (h <= 1 && a <= 1) {
+                if (h === 0 && a === 0) tau = 1.0 - homeXg * awayXg * rho;
+                else if (h === 0 && a === 1) tau = 1.0 + homeXg * rho;
+                else if (h === 1 && a === 0) tau = 1.0 + awayXg * rho;
+                else tau = 1.0 - rho;
+                tau = Math.max(tau, 0.01);
+            }
+            p *= tau;
+            adj[`${h}-${a}`] = p;
+            total += p;
+        }
+    }
+    let hw = 0, dr = 0, aw = 0, bestScore = '0-0', bestProb = 0;
+    for (const [key, q] of Object.entries(adj)) {
+        const p = total > 0 ? q / total : 0;
+        const [h, a] = key.split('-').map(Number);
+        if (h > a) hw += p; else if (h === a) dr += p; else aw += p;
+        if (p > bestProb) { bestProb = p; bestScore = key; }
+    }
+    const sortedScores = Object.entries(adj)
+        .sort((x, y) => y[1] - x[1])
+        .slice(0, 10)
+        .map(([key, q]) => {
+            const [h, a] = key.split('-').map(Number);
+            return { home: h, away: a, probability: total > 0 ? Math.round((q / total) * 10000) / 10000 : 0 };
+        });
+    const [predH, predA] = bestScore.split('-').map(Number);
+    return { homeWinProb: hw, drawProb: dr, awayWinProb: aw, predictedHomeScore: predH, predictedAwayScore: predA, scoreProbabilities: sortedScores };
+}
+
+/** 由市场 1x2 概率反解 (λ主, λ客)：2 个未知数、2 个独立方程，牛顿法数值求导 */
+function fitXgToProbs(target, rho) {
+    let lh = 1.45, la = 1.15;
+    const eps = 1e-4;
+    const f = (x, y) => { const g = buildScoreGrid(x, y, rho); return [g.homeWinProb, g.drawProb, g.awayWinProb]; };
+    for (let iter = 0; iter < 60; iter++) {
+        const cur = f(lh, la);
+        const e0 = cur[0] - target[0], e1 = cur[1] - target[1];
+        if (Math.abs(e0) < 1e-6 && Math.abs(e1) < 1e-6) break;
+        const fh = f(lh + eps, la), fa = f(lh, la + eps);
+        const j00 = (fh[0] - cur[0]) / eps, j01 = (fa[0] - cur[0]) / eps;
+        const j10 = (fh[1] - cur[1]) / eps, j11 = (fa[1] - cur[1]) / eps;
+        const det = j00 * j11 - j01 * j10;
+        if (Math.abs(det) < 1e-12) break;
+        const dlh = (j11 * e0 - j01 * e1) / det;
+        const dla = (-j10 * e0 + j00 * e1) / det;
+        lh = Math.min(Math.max(lh - 0.8 * Math.max(-0.6, Math.min(0.6, dlh)), 0.12), 6.0);
+        la = Math.min(Math.max(la - 0.8 * Math.max(-0.6, Math.min(0.6, dla)), 0.12), 6.0);
+    }
+    return [lh, la];
+}
+
+/** 市场隐含的泊松结果（概率直接用市场去水概率，比分分布用反解出的 λ 生成） */
+function marketImpliedResult(probs, rho) {
+    const [lh, la] = fitXgToProbs(probs, rho);
+    const grid = buildScoreGrid(lh, la, rho);
+    return {
+        homeWinProb: Math.round(probs[0] * 10000) / 10000,
+        drawProb: Math.round(probs[1] * 10000) / 10000,
+        awayWinProb: Math.round(probs[2] * 10000) / 10000,
+        predictedHomeScore: grid.predictedHomeScore,
+        predictedAwayScore: grid.predictedAwayScore,
+        homeXg: Math.round(lh * 100) / 100,
+        awayXg: Math.round(la * 100) / 100,
+        xgMode: 'market',
+        scoreProbabilities: grid.scoreProbabilities,
+        model: 'market_implied_poisson',
+    };
+}
+
+// ==============================
 // 3. Elo 评分系统
 // ==============================
 class EloRating {
@@ -403,7 +530,7 @@ class PredictionService {
         const eloPred = new EloRating({ homeAdvantage: eloHfa });
         const eloResult = eloPred.predictMatchProbs(data.homeElo, data.awayElo);
 
-        // 融合：射正可用时泊松占 poisson_weight；射正缺失时（如 2026-27）泊松只占 fallback_weight
+        // 模型融合：射正可用时泊松占 poisson_weight；射正缺失时（如 2026-27）泊松只占 fallback_weight
         const poissonWeight = poissonResult.xgMode === 'shots' ? pw : fw;
         const eloWeight = 1.0 - poissonWeight;
         let blended = [
@@ -415,13 +542,39 @@ class PredictionService {
         if (t > 0) blended = blended.map(x => x / t);
         // 温度校准
         blended = applyTemperature(blended, T);
-        const [homeWin, draw, awayWin] = blended;
+        const [modelHomeWin, modelDraw, modelAwayWin] = blended;
+
+        // ---------- 市场优先 ----------
+        // 优先级：收盘 Pinnacle → 收盘 Avg → 开盘 Pinnacle → 开盘 Avg → 用户输入赔率 → 模型兜底
+        let market = data.match ? MarketOdds.fromMatch(data.match) : null;
+        if (!market && data.userOdds) {
+            market = MarketOdds.fromUserOdds(data.userOdds.home, data.userOdds.draw, data.userOdds.away);
+        }
+
+        let finalProbs = [modelHomeWin, modelDraw, modelAwayWin];
+        let finalPoisson = poissonResult;
+        let predictionSource;
+        if (market) {
+            finalProbs = market.probs.slice();
+            finalPoisson = marketImpliedResult(market.probs, rho);
+            predictionSource = {
+                type: 'market', key: market.source, label: market.label,
+                odds: market.odds, overround: Math.round(market.overround * 10000) / 10000,
+            };
+        } else {
+            predictionSource = {
+                type: 'model', key: 'model',
+                label: poissonResult.xgMode === 'shots' ? '射正泊松 + Elo 模型' : '进球泊松回退 + Elo 模型',
+                odds: null, overround: null,
+            };
+        }
+        const [homeWin, draw, awayWin] = finalProbs;
 
         let predictedOutcome = 'DRAW';
         if (homeWin > draw && homeWin > awayWin) predictedOutcome = 'HOME';
         else if (awayWin > homeWin && awayWin > draw) predictedOutcome = 'AWAY';
 
-        // "置信度" = 校准后的最大概率，不再使用拍脑袋的一致性加权公式
+        // "置信度" = 最终概率中的最大值
         const maxProb = Math.max(homeWin, draw, awayWin);
         const confidence = Math.round(maxProb * 1000) / 10;
 
@@ -429,11 +582,22 @@ class PredictionService {
             homeWinProb: Math.round(homeWin * 10000) / 10000,
             drawProb: Math.round(draw * 10000) / 10000,
             awayWinProb: Math.round(awayWin * 10000) / 10000,
-            predictedHomeScore: poissonResult.predictedHomeScore,
-            predictedAwayScore: poissonResult.predictedAwayScore,
+            predictedHomeScore: finalPoisson.predictedHomeScore,
+            predictedAwayScore: finalPoisson.predictedAwayScore,
             predictedOutcome,
             confidence,
-            poissonResult,
+            predictionSource,
+            market,
+            poissonResult: finalPoisson,
+            modelPoissonResult: poissonResult,
+            modelResult: {
+                homeWinProb: Math.round(modelHomeWin * 10000) / 10000,
+                drawProb: Math.round(modelDraw * 10000) / 10000,
+                awayWinProb: Math.round(modelAwayWin * 10000) / 10000,
+                predictedHomeScore: poissonResult.predictedHomeScore,
+                predictedAwayScore: poissonResult.predictedAwayScore,
+                xgMode: poissonResult.xgMode,
+            },
             eloResult,
             baseline: poissonResult.baseline,
             modelWeights: { poisson: poissonWeight, elo: eloWeight },

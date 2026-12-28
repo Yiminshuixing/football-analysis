@@ -4,7 +4,7 @@
 const CONFIG = {
     DATA_PATH: 'data',
     CACHE_TTL: 6 * 60 * 60 * 1000,
-    CACHE_VERSION: 'v4-model-fix',
+    CACHE_VERSION: 'v5-market-first',
 };
 
 // 中文展示名（仅展示用；模型参数统一来自 docs/data/leagues.json）
@@ -218,13 +218,14 @@ async function doPredict() {
     if (!state.homeTeam || !state.awayTeam) return;
     if (state.homeTeam.id === state.awayTeam.id) { showError('主队和客队不能相同'); return; }
 
-    const odds = {
-        home: parseFloat(document.getElementById('oddsHome').value),
-        draw: parseFloat(document.getElementById('oddsDraw').value),
-        away: parseFloat(document.getElementById('oddsAway').value),
-    };
-    if (!odds.home || !odds.draw || !odds.away || odds.home < 1 || odds.draw < 1 || odds.away < 1) {
-        showError('请输入有效赔率（≥1.01）'); return;
+    // 赔率改为可选：三项都填 → 作为市场概率（若赛程记录里没有更优赔率）；都留空 → 模型兜底
+    const rawOdds = ['oddsHome', 'oddsDraw', 'oddsAway'].map(id => document.getElementById(id).value.trim());
+    const filled = rawOdds.filter(v => v !== '').length;
+    let userOdds = null;
+    if (filled > 0) {
+        const o = rawOdds.map(v => parseFloat(v));
+        if (filled < 3 || o.some(x => !(x > 1))) { showError('赔率三项要么都填（>1），要么都留空'); return; }
+        userOdds = { home: o[0], draw: o[1], away: o[2] };
     }
 
     showLoading('🔮 计算预测中...');
@@ -233,6 +234,8 @@ async function doPredict() {
     try {
         const ht = state.teamsById[state.homeTeam.id];
         const at = state.teamsById[state.awayTeam.id];
+        // 赛程中未开赛的同对阵（若记录里已带赔率：Pinnacle 收盘 → 平均收盘 → 开盘 依次优先）
+        const fixture = findFixture(state.currentMatches, state.homeTeam.id, state.awayTeam.id);
 
         const ps = new PredictionService({
             leagueParams: state.leagueParams,
@@ -244,6 +247,7 @@ async function doPredict() {
             homeElo: ht && ht.elo != null ? ht.elo : 1500,
             awayElo: at && at.elo != null ? at.elo : 1500,
             leagueId: state.currentLeagueId, matches: state.currentMatches,
+            match: fixture, userOdds,
         });
 
         const homeRecent = getRecent(state.currentMatches, state.homeTeam.id, 5);
@@ -255,10 +259,18 @@ async function doPredict() {
             ...r,
             hName: teamDisplay(state.homeTeam.id), aName: teamDisplay(state.awayTeam.id),
             hShort: teamShort(state.homeTeam.id), aShort: teamShort(state.awayTeam.id),
-            homeRecent, awayRecent, h2h, odds,
+            homeRecent, awayRecent, h2h, odds: userOdds,
             avg: Math.round((r.baseline.homeGoals + r.baseline.awayGoals) * 100) / 100,
         });
     } catch (e) { hideLoading(); showError('预测失败: ' + e.message); console.error(e); }
+}
+
+/** 找到两队在赛程中尚未开赛的同对阵（最早一场）；没有则返回 null */
+function findFixture(matches, homeId, awayId) {
+    const list = matches
+        .filter(m => m.home_team_id === homeId && m.away_team_id === awayId && m.status !== 'FINISHED')
+        .sort((a, b) => (a.utc_date < b.utc_date ? -1 : a.utc_date > b.utc_date ? 1 : (a.id || 0) - (b.id || 0)));
+    return list[0] || null;
 }
 
 function getRecent(matches, teamId, limit) {
@@ -284,6 +296,11 @@ function renderResult(r) {
 
     const h = r.homeWinProb, d = r.drawProb, a = r.awayWinProb, total = h + d + a;
     const hp = h / total, dp = d / total, ap = a / total;
+    const src = r.predictionSource || { type: 'model', label: '模型' };
+    const srcLine = src.type === 'market'
+        ? `📈 概率来源：${src.label}${src.overround ? '（抽水 ' + ((src.overround - 1) * 100).toFixed(1) + '%）' : ''}`
+        : `🤖 概率来源：${src.label}（无市场赔率，模型兜底）`;
+    const xgLabel = src.type === 'market' ? '市场隐含 xG' : '预期进球 (xG)';
 
     let html = `
     <div class="score-card">
@@ -291,6 +308,7 @@ function renderResult(r) {
         <div class="score">${r.predictedHomeScore} : ${r.predictedAwayScore}</div>
         <div class="outcome">🎯 ${r.predictedOutcome === 'HOME' ? '主胜' : r.predictedOutcome === 'AWAY' ? '客胜' : '平局'}</div>
         <div class="confidence-text">最高概率: <strong>${r.confidence}%</strong></div>
+        <div class="confidence-text" style="font-size:0.78rem;opacity:.85">${srcLine}</div>
     </div>
 
     <div class="card">
@@ -305,7 +323,7 @@ function renderResult(r) {
             <div><strong style="color:#95a5a6;font-size:1.1rem">${(d * 100).toFixed(1)}%</strong><br><small>平局</small></div>
             <div><strong style="color:#e74c3c;font-size:1.1rem">${(a * 100).toFixed(1)}%</strong><br><small>客胜</small></div>
         </div>
-        <div style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary)">预期进球 (xG): ${r.hShort} ${r.poissonResult.homeXg} — ${r.aShort} ${r.poissonResult.awayXg}</div>
+        <div style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary)">${xgLabel}: ${r.hShort} ${r.poissonResult.homeXg} — ${r.aShort} ${r.poissonResult.awayXg}</div>
         <div style="font-size:0.85rem;color:var(--text-secondary)">联赛场均总进球: ${r.avg}</div>
     </div>`;
 
@@ -338,49 +356,69 @@ function renderResult(r) {
     if (!r.awayRecent || !r.awayRecent.length) html += '<div style="font-size:0.8rem;color:var(--text-secondary);padding:4px 0">暂无数据</div>';
     html += `</div></div></div>`;
 
-    // 赔率分析（市场概率先去水，再和模型比较）
-    const fair = OddsUtils.fairProbs(r.odds.home, r.odds.draw, r.odds.away);
-    const oddsItems = [
-        { label: '主胜', prob: h, odds: r.odds.home, mkt: fair[0] },
-        { label: '平局', prob: d, odds: r.odds.draw, mkt: fair[1] },
-        { label: '客胜', prob: a, odds: r.odds.away, mkt: fair[2] },
-    ];
-    html += `<div class="card"><div class="card-title">💰 赔率分析（市场概率已去水）</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">`;
-    for (const it of oddsItems) {
-        const diff = it.prob - it.mkt;
-        html += `<div class="odds-metric"><div class="odds-label">${it.label}</div>
-            <div class="odds-model">模型 ${(it.prob * 100).toFixed(1)}%</div>
-            <div class="odds-market">市场 ${(it.mkt * 100).toFixed(1)}% <span class="odds-delta ${diff > 0 ? 'pos' : 'neg'}">(${diff > 0 ? '+' : ''}${(diff * 100).toFixed(1)}%)</span></div></div>`;
-    }
-    html += `</div>`;
-    for (const it of oddsItems) {
-        const edge = it.prob - it.mkt;
-        const ev = it.odds * it.prob - 1;
-        if (edge >= 0.03 && ev > 0) {
-            html += `<div class="value-bet" style="grid-column:1/-1"><strong>${it.label}</strong> — 模型 ${(it.prob * 100).toFixed(1)}% vs 市场 ${(it.mkt * 100).toFixed(1)}%，期望回报 <strong>${(ev * 100).toFixed(1)}%</strong>（赔率 ${it.odds.toFixed(2)}）</div>`;
+    // 赔率分析：最终概率（市场优先/模型兜底） vs 你输入的赔率（去水） vs 模型独立概率
+    const mr = r.modelResult || { homeWinProb: h, drawProb: d, awayWinProb: a };
+    const finalProbs = [hp, dp, ap];
+    const modelProbs = [mr.homeWinProb, mr.drawProb, mr.awayWinProb];
+    const names = ['主胜', '平局', '客胜'];
+    html += `<div class="card"><div class="card-title">💰 赔率分析（市场概率已去水）</div>`;
+    if (r.odds) {
+        const fair = OddsUtils.fairProbs(r.odds.home, r.odds.draw, r.odds.away);
+        const oddsArr = [r.odds.home, r.odds.draw, r.odds.away];
+        html += `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">`;
+        for (let i = 0; i < 3; i++) {
+            const diff = finalProbs[i] - fair[i];
+            html += `<div class="odds-metric"><div class="odds-label">${names[i]}</div>
+                <div class="odds-model">最终 ${(finalProbs[i] * 100).toFixed(1)}%</div>
+                <div class="odds-model" style="opacity:.7">模型 ${(modelProbs[i] * 100).toFixed(1)}%</div>
+                <div class="odds-market">你的赔率隐含 ${(fair[i] * 100).toFixed(1)}% <span class="odds-delta ${diff > 0 ? 'pos' : 'neg'}">(${diff > 0 ? '+' : ''}${(diff * 100).toFixed(1)}%)</span></div></div>`;
         }
+        html += `</div>`;
+        const isMarket = src.type === 'market';
+        for (let i = 0; i < 3; i++) {
+            const edge = finalProbs[i] - fair[i];
+            const ev = oddsArr[i] * finalProbs[i] - 1;
+            if (edge >= 0.03 && ev > 0) {
+                html += `<div class="value-bet" style="grid-column:1/-1"><strong>${names[i]}</strong> — 最终概率 ${(finalProbs[i] * 100).toFixed(1)}% vs 你输入的赔率隐含 ${(fair[i] * 100).toFixed(1)}%，期望回报 <strong>${(ev * 100).toFixed(1)}%</strong>（赔率 ${oddsArr[i].toFixed(2)}）</div>`;
+            }
+        }
+        if (isMarket) {
+            for (let i = 0; i < 3; i++) {
+                const edgeM = modelProbs[i] - fair[i];
+                const evM = oddsArr[i] * modelProbs[i] - 1;
+                if (edgeM >= 0.03 && evM > 0) {
+                    html += `<div class="value-bet" style="grid-column:1/-1;opacity:.85"><strong>模型视角 · ${names[i]}</strong> — 模型 ${(modelProbs[i] * 100).toFixed(1)}% vs 隐含 ${(fair[i] * 100).toFixed(1)}%，期望回报 <strong>${(evM * 100).toFixed(1)}%</strong>（仅供参考）</div>`;
+                }
+            }
+        }
+        html += `<div style="font-size:0.78rem;color:var(--text-secondary);margin-top:6px">${isMarket ? '比价口径：以市场公平概率为基准，找你输入的赔率高于公平概率的机会' : '模型口径：模型概率 vs 你输入的赔率'}；提示条件：概率优势 ≥3% 且期望回报 >0</div>`;
+    } else {
+        html += `<div style="font-size:0.85rem;color:var(--text-secondary)">未填赔率：无法做比价 / 价值分析。填入你看到的赔率（三项一起填）即可对比。</div>`;
     }
     html += `</div>`;
 
-    // 模型详情（可折叠）
+    // 模型详情（可折叠）：这里展示的是「模型独立」的 Poisson + Elo，不受市场优先覆盖
     const lp = r.leagueParams || {};
-    html += `<details class="details-expander"><summary>🔬 模型详情（Poisson + Elo）</summary><div class="details-body">
+    const mp = r.modelPoissonResult || r.poissonResult;
+    const mr2 = r.modelResult || {};
+    html += `<details class="details-expander"><summary>🔬 模型详情（市场优先，模型兜底）</summary><div class="details-body">
+        <div style="margin-bottom:6px;font-size:0.82rem;color:var(--text-secondary)">概率来源：<strong>${src.label}</strong>${src.type === 'market' && src.odds ? `（赔率 ${src.odds.map(x => x.toFixed(2)).join(' / ')}，去水后使用）` : ''}</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            <div><strong>Poisson 模型</strong>
-                <div class="metric-row"><span class="label">主胜</span><span class="value">${(r.poissonResult.homeWinProb * 100).toFixed(1)}%</span></div>
-                <div class="metric-row"><span class="label">平局</span><span class="value">${(r.poissonResult.drawProb * 100).toFixed(1)}%</span></div>
-                <div class="metric-row"><span class="label">客胜</span><span class="value">${(r.poissonResult.awayWinProb * 100).toFixed(1)}%</span></div>
-                <div style="font-size:0.8rem;color:var(--text-secondary);margin-top:4px">xG: 主 ${r.poissonResult.homeXg} / 客 ${r.poissonResult.awayXg}（${r.poissonResult.xgMode === 'shots' ? '射正模型' : '进球模型回退'}）</div>
+            <div><strong>Poisson 模型（独立）</strong>
+                <div class="metric-row"><span class="label">主胜</span><span class="value">${(mp.homeWinProb * 100).toFixed(1)}%</span></div>
+                <div class="metric-row"><span class="label">平局</span><span class="value">${(mp.drawProb * 100).toFixed(1)}%</span></div>
+                <div class="metric-row"><span class="label">客胜</span><span class="value">${(mp.awayWinProb * 100).toFixed(1)}%</span></div>
+                <div style="font-size:0.8rem;color:var(--text-secondary);margin-top:4px">xG: 主 ${mp.homeXg} / 客 ${mp.awayXg}（${mp.xgMode === 'shots' ? '射正模型' : '进球模型回退'}）</div>
             </div>
-            <div><strong>Elo 模型</strong>
+            <div><strong>Elo 模型（独立）</strong>
                 <div class="metric-row"><span class="label">主胜</span><span class="value">${(r.eloResult.homeWinProb * 100).toFixed(1)}%</span></div>
                 <div class="metric-row"><span class="label">平局</span><span class="value">${(r.eloResult.drawProb * 100).toFixed(1)}%</span></div>
                 <div class="metric-row"><span class="label">客胜</span><span class="value">${(r.eloResult.awayWinProb * 100).toFixed(1)}%</span></div>
                 <div style="font-size:0.8rem;color:var(--text-secondary);margin-top:4px">${r.hShort}: Elo ${Math.round(state.teamsById[state.homeTeam.id]?.elo || 1500)} | ${r.aShort}: Elo ${Math.round(state.teamsById[state.awayTeam.id]?.elo || 1500)}</div>
             </div>
         </div>
-        <div style="margin-top:8px;font-size:0.8rem;color:var(--text-secondary)">融合权重: Poisson ${Math.round(r.modelWeights.poisson * 100)}% + Elo ${Math.round(r.modelWeights.elo * 100)}% | HFA=${lp.eloHomeAdv} | ρ=${lp.dixonColesRho} | T=${lp.temperature}</div>
+        <div style="margin-top:8px;font-size:0.8rem;color:var(--text-secondary)">模型融合（独立）: 主胜 ${((mr2.homeWinProb || 0) * 100).toFixed(1)}% / 平 ${((mr2.drawProb || 0) * 100).toFixed(1)}% / 客胜 ${((mr2.awayWinProb || 0) * 100).toFixed(1)}% | 权重: Poisson ${Math.round(r.modelWeights.poisson * 100)}% + Elo ${Math.round(r.modelWeights.elo * 100)}% | HFA=${lp.eloHomeAdv} | ρ=${lp.dixonColesRho} | T=${lp.temperature}</div>
+        ${src.type === 'market' ? `<div style="margin-top:4px;font-size:0.78rem;color:var(--text-secondary)">市场隐含比分：由 1x2 去水概率反解泊松参数（λ主=${r.poissonResult.homeXg}，λ客=${r.poissonResult.awayXg}，ρ=${lp.dixonColesRho}）</div>` : ''}
     </div></details>`;
 
     // 历史交锋

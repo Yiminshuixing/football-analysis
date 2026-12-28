@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from backend.database import get_db, Prediction, Match, Team, League
 from backend.schemas import PredictionResult
 from backend.services.prediction_service import PredictionService
-from backend.models.poisson import PoissonPredictor
+from backend.models.poisson import PoissonPredictor, market_from_odds, market_implied_poisson
 from backend.models.elo import EloRating
 from backend.config import settings
 
@@ -128,15 +128,43 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
         qs = sum(q)
         home_win, draw, away_win = q[0] / qs, q[1] / qs, q[2] / qs
 
-    # 预测结果判定
+    # 模型独立预测（保留，用于对照 / 价值分析）
+    model_pred = {
+        "home_win_prob": round(home_win, 4),
+        "draw_prob": round(draw, 4),
+        "away_win_prob": round(away_win, 4),
+        "predicted_home_score": poisson_result["predicted_home_score"],
+        "predicted_away_score": poisson_result["predicted_away_score"],
+        "confidence": round(max(home_win, draw, away_win) * 100, 1),
+        "xg_mode": poisson_result.get("xg_mode"),
+    }
+    model_home, model_draw, model_away = home_win, draw, away_win
+
+    # ---------- 市场优先：用户输入赔率去水 → 模型兜底 ----------
+    market = None
+    if req.home_odds and req.draw_odds and req.away_odds:
+        market = market_from_odds(req.home_odds, req.draw_odds, req.away_odds)
+    prediction_source = {
+        "type": "model", "key": "model",
+        "label": "射正泊松 + Elo 模型" if poisson_result.get("xg_mode") == "shots" else "进球泊松回退 + Elo 模型",
+        "odds": None, "overround": None,
+    }
+    final_poisson = poisson_result
+    if market:
+        implied = market_implied_poisson(market["probs"], lp.get("dixon_coles_rho", -0.30))
+        home_win, draw, away_win = market["probs"]
+        confidence = round(max(home_win, draw, away_win) * 100, 1)
+        final_poisson = implied
+        prediction_source = {
+            "type": "market", "key": market["source"], "label": market["label"],
+            "odds": market["odds"], "overround": round(market["overround"], 4),
+        }
+
+    # 预测结果判定（基于最终概率：市场优先或模型）
     predicted_outcome = "HOME" if home_win > draw and home_win > away_win else \
                         "AWAY" if away_win > home_win and away_win > draw else "DRAW"
 
-    # 「置信度」= 校准后的最大概率
-    max_prob = max(home_win, draw, away_win)
-    confidence = round(max_prob * 100, 1)
-
-    # 赔率分析（如果用户提供了赔率）
+    # 赔率分析（如果用户提供了赔率）：价值判断用「模型独立概率」对比你输入的赔率
     odds_analysis = None
     if req.home_odds and req.draw_odds and req.away_odds:
         implied_h = 1.0 / req.home_odds
@@ -148,14 +176,17 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
             "odds_home_prob": round(implied_h / implied_total, 4),
             "odds_draw_prob": round(implied_d / implied_total, 4),
             "odds_away_prob": round(implied_a / implied_total, 4),
-            "model_home_prob": round(home_win, 4),
-            "model_draw_prob": round(draw, 4),
-            "model_away_prob": round(away_win, 4),
+            "model_home_prob": round(model_home, 4),
+            "model_draw_prob": round(model_draw, 4),
+            "model_away_prob": round(model_away, 4),
+            "final_home_prob": round(home_win, 4),
+            "final_draw_prob": round(draw, 4),
+            "final_away_prob": round(away_win, 4),
         }
 
-        # 价值投注判断
+        # 价值投注判断（模型独立视角：模型概率 vs 你输入的赔率隐含概率）
         value_bets = []
-        model_probs = [("home", home_win), ("draw", draw), ("away", away_win)]
+        model_probs = [("home", model_home), ("draw", model_draw), ("away", model_away)]
         implied_probs = [implied_h / implied_total, implied_d / implied_total, implied_a / implied_total]
         odds_values = [req.home_odds, req.draw_odds, req.away_odds]
         labels = ["home", "draw", "away"]
@@ -183,14 +214,16 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
             "home_win_prob": round(home_win, 4),
             "draw_prob": round(draw, 4),
             "away_win_prob": round(away_win, 4),
-            "predicted_home_score": poisson_result["predicted_home_score"],
-            "predicted_away_score": poisson_result["predicted_away_score"],
+            "predicted_home_score": final_poisson["predicted_home_score"],
+            "predicted_away_score": final_poisson["predicted_away_score"],
             "predicted_outcome": predicted_outcome,
             "confidence": confidence,
-            "home_xg": poisson_result["home_xg"],
-            "away_xg": poisson_result["away_xg"],
-            "xg_mode": poisson_result.get("xg_mode"),
-            "score_probabilities": poisson_result["score_probabilities"],
+            "home_xg": final_poisson["home_xg"],
+            "away_xg": final_poisson["away_xg"],
+            "xg_mode": final_poisson.get("xg_mode"),
+            "score_probabilities": final_poisson["score_probabilities"],
+            "prediction_source": prediction_source,
+            "model_prediction": model_pred,
             "poisson_home_win": round(poisson_result["home_win_prob"], 4),
             "poisson_draw": round(poisson_result["draw_prob"], 4),
             "poisson_away_win": round(poisson_result["away_win_prob"], 4),
@@ -205,6 +238,8 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
                 "temperature": temperature,
             },
         },
+        "prediction_source": prediction_source,
+        "model_prediction": model_pred,
         "odds_analysis": odds_analysis,
     }
 

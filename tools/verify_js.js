@@ -9,7 +9,8 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const DATA = path.join(ROOT, 'docs', 'data');
 const src = fs.readFileSync(path.join(ROOT, 'docs', 'js', 'models.js'), 'utf8');
-const { PredictionService, EloRating } = new Function(src + '; return { PredictionService, EloRating };')();
+const { PredictionService, EloRating, MarketOdds, fitXgToProbs, buildScoreGrid } =
+    new Function(src + '; return { PredictionService, EloRating, MarketOdds, fitXgToProbs, buildScoreGrid };')();
 
 const LEAGUES = [2021, 2002, 2014, 2019, 2015];
 const EVAL_SEASONS = new Set(['2024-25', '2025-26', '2026-27']);
@@ -94,4 +95,60 @@ if (m) {
     console.log('\n2026-27 未来比赛示例:', m.home_team_name, 'vs', m.away_team_name);
     console.log(`  概率 H/D/A = ${(r.homeWinProb * 100).toFixed(1)}% / ${(r.drawProb * 100).toFixed(1)}% / ${(r.awayWinProb * 100).toFixed(1)}%  xG=${r.poissonResult.homeXg}-${r.poissonResult.awayXg}  mode=${r.poissonResult.xgMode}`);
     console.log(`  weights: poisson=${r.modelWeights.poisson} elo=${r.modelWeights.elo}  T=${r.leagueParams.temperature} rho=${r.leagueParams.dixonColesRho}`);
+    if (r.predictionSource.type !== 'model') { console.error('❌ 无赔率场次应回退模型'); process.exitCode = 1; }
+}
+
+// ===== 市场优先自检 =====
+console.log('\n== 市场优先自检 ==');
+const checks = [];
+const ok = (name, cond, detail = '') => { checks.push(cond); console.log(`  ${cond ? '✅' : '❌'} ${name}${detail ? '  ' + detail : ''}`); };
+
+// 1) 赔率来源优先级：Pinnacle 收盘 → 平均收盘 → Pinnacle 开盘 → 平均开盘
+const mkAll = { pin_c_h: 2.1, pin_c_d: 3.4, pin_c_a: 3.6, odds_c_h: 2.0, odds_c_d: 3.5, odds_c_a: 3.7,
+    pin_h: 2.2, pin_d: 3.3, pin_a: 3.5, odds_h: 2.05, odds_d: 3.45, odds_a: 3.55 };
+ok('优先级 pin_c', MarketOdds.fromMatch(mkAll).source === 'pin_c');
+delete mkAll.pin_c_h;
+ok('优先级 avg_c', MarketOdds.fromMatch(mkAll).source === 'avg_c');
+delete mkAll.odds_c_h;
+ok('优先级 pin_o', MarketOdds.fromMatch(mkAll).source === 'pin_o');
+delete mkAll.pin_h;
+ok('优先级 avg_o', MarketOdds.fromMatch(mkAll).source === 'avg_o');
+delete mkAll.odds_h;
+ok('无赔率返回 null', MarketOdds.fromMatch(mkAll) === null);
+
+// 2) 由 1x2 概率反解 λ 的拟合精度
+let maxRes = 0;
+for (const p of [[0.5, 0.27, 0.23], [0.2, 0.25, 0.55], [0.7, 0.2, 0.1], [0.35, 0.32, 0.33], [0.12, 0.2, 0.68]]) {
+    const [lh, la] = fitXgToProbs(p, -0.3);
+    const g = buildScoreGrid(lh, la, -0.3);
+    maxRes = Math.max(maxRes, Math.abs(g.homeWinProb - p[0]), Math.abs(g.drawProb - p[1]), Math.abs(g.awayWinProb - p[2]));
+}
+ok('1x2 反解 λ 拟合残差 < 0.001', maxRes < 0.001, `maxResidual=${maxRes.toExponential(2)}`);
+
+// 3) 带收盘赔率的场次：最终概率 = Pinnacle 收盘去水概率，比分为市场隐含
+const wo = rowsByLeague[2021].find(x => x.status === 'FINISHED' && x.pin_c_h && x.odds_c_h && x.odds_c_h > 1);
+const rw = ps.predict({
+    homeTeamId: wo.home_team_id, awayTeamId: wo.away_team_id,
+    homeElo: teams[wo.home_team_id].elo, awayElo: teams[wo.away_team_id].elo,
+    leagueId: 2021, matches: rowsByLeague[2021], match: wo,
+});
+const fair = MarketOdds.fairProbs(wo.pin_c_h, wo.pin_c_d, wo.pin_c_a);
+ok('赛程带赔率 → Pinnacle 收盘', rw.predictionSource.key === 'pin_c', rw.predictionSource.label);
+ok('最终概率 = 去水赔率', Math.abs(rw.homeWinProb - fair[0]) < 1e-4 && Math.abs(rw.awayWinProb - fair[2]) < 1e-4,
+    `${rw.homeWinProb}/${rw.drawProb}/${rw.awayWinProb}`);
+ok('市场隐含 xG 模式', rw.poissonResult.xgMode === 'market', `xG=${rw.poissonResult.homeXg}-${rw.poissonResult.awayXg}`);
+
+// 4) 无赛程赔率但用户填了赔率 → 用户赔率去水
+const ru = ps.predict({
+    homeTeamId: wo.home_team_id, awayTeamId: wo.away_team_id,
+    homeElo: teams[wo.home_team_id].elo, awayElo: teams[wo.away_team_id].elo,
+    leagueId: 2021, matches: rowsByLeague[2021], match: null, userOdds: { home: 2.0, draw: 3.4, away: 3.8 },
+});
+ok('用户赔率 → user 来源', ru.predictionSource.key === 'user', ru.predictionSource.label);
+
+if (checks.some(c => !c)) {
+    console.error('\n❌ 市场优先自检未通过');
+    process.exitCode = 1;
+} else {
+    console.log('\n✅ 市场优先自检通过');
 }

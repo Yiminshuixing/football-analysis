@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="theme-color" content="#1a73e8">
-    <meta name="description" content="足彩泊松分析 — 基于 Poisson 分布 + Elo 评分的足球比赛预测工具">
+    <meta name="description" content="足彩泊松分析 — 市场赔率优先（Pinnacle/平均收盘），无赔率时用射正泊松 + Elo 模型兜底">
     <title>⚽ 足彩泊松分析</title>
     <link rel="stylesheet" href="css/style.css">
     <link rel="manifest" href="manifest.json">
@@ -15,7 +15,7 @@
     <!-- ====== 顶栏 ====== -->
     <header class="app-header">
         <h1>⚽ 足彩泊松分析</h1>
-        <span class="header-subtitle">Poisson + Elo 融合模型</span>
+        <span class="header-subtitle">市场赔率优先 · 模型兜底</span>
     </header>
 
     <!-- ====== 主内容 ====== -->
@@ -58,17 +58,20 @@
 
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:4px">
                 <div class="form-group">
-                    <label class="form-label">主胜赔率</label>
-                    <input class="form-input" type="number" id="oddsHome" step="0.01" min="1.01" value="1.80">
+                    <label class="form-label">主胜赔率（可选）</label>
+                    <input class="form-input" type="number" id="oddsHome" step="0.01" min="1.01" placeholder="如 1.80">
                 </div>
                 <div class="form-group">
-                    <label class="form-label">平局赔率</label>
-                    <input class="form-input" type="number" id="oddsDraw" step="0.01" min="1.01" value="3.40">
+                    <label class="form-label">平局赔率（可选）</label>
+                    <input class="form-input" type="number" id="oddsDraw" step="0.01" min="1.01" placeholder="如 3.40">
                 </div>
                 <div class="form-group">
-                    <label class="form-label">客胜赔率</label>
-                    <input class="form-input" type="number" id="oddsAway" step="0.01" min="1.01" value="3.50">
+                    <label class="form-label">客胜赔率（可选）</label>
+                    <input class="form-input" type="number" id="oddsAway" step="0.01" min="1.01" placeholder="如 3.50">
                 </div>
+            </div>
+            <div style="font-size:0.78rem;color:var(--text-secondary);margin:-4px 0 6px">
+                概率优先取市场赔率（Pinnacle 收盘 → 平均收盘 → 开盘）；赛程无赔率时用你填的赔率（三项一起填）；都留空则用射正泊松 + Elo 模型兜底。
             </div>
 
             <button class="btn btn-primary" id="predictBtn" onclick="doPredict()" style="margin-top:8px" disabled>
@@ -91,7 +94,7 @@
     <footer class="app-footer">
         <small>
             数据源: <a href="https://github.com/Yiminshuixing/football.json" target="_blank">football.json</a> ·
-            预测模型: 射正泊松（缺射正回退进球泊松）+ Elo 评分 + Dixon-Coles 校正<br>
+            概率来源: 市场赔率优先（Pinnacle 收盘 → 平均收盘 → 开盘，去水）· 无赔率时回退射正泊松 + Elo 模型<br>
             仅供研究娱乐，理性购彩
         </small>
     </footer>
