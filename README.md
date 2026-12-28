@@ -161,9 +161,9 @@ football-analysis/
 实时赔率有两条路，互不依赖：
 
 - **页面按钮（推荐，按需）**：选好联赛后点 **🔄 抓取本联赛未开赛赔率**，浏览器直接请求 The Odds API（当前联赛 1 credit），按 `docs/data/odds_aliases.json` 的队名别名表匹配到未开赛比赛，写入内存并缓存到本机 localStorage 24 小时；刷新页面/重选联赛会自动载入缓存。API key 首次点击时输入，只存本机浏览器 localStorage（`odds_api_key`），不进仓库；状态栏会显示匹配场次与剩余额度。
-- **脚本（批量/CI）**：`tools/fetch_upcoming_odds.py` 写入 `SCHEDULED` 比赛的 `live_*` 字段（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`）。已完赛比赛自动清理 `live_*`，由收盘赔率接管。
+- **脚本（可选，手动/离线批量）**：`tools/fetch_upcoming_odds.py` 把实时赔率写进 `SCHEDULED` 比赛的 `live_*` 字段（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`）。**GitHub Actions 不再自动抓取赔率**，需要时本地手动跑。已完赛比赛自动清理 `live_*`，由收盘赔率接管。
 
-数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛。脚本的 API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → 仓库根 `.odds_api_key`（已 gitignore）；GitHub Actions 里配置仓库 secret `ODDS_API_KEY` 即可。
+数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛。脚本的 API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → 仓库根 `.odds_api_key`（已 gitignore）。
 
 ### Poisson 模型（v3）
 - **基准**：每个联赛从历史已完赛比赛统计 主场/客场 每队场均进球（≈1.55 / 1.15）与场均射正（≈4.8 / 4.1）

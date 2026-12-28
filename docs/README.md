@@ -39,7 +39,8 @@ FOOTBALL_API_KEY=xxx python3 backend/data/league_data_updater.py
 #     原始 CSV 缓存在 data/raw_football_data/，加 --fetch 会重新下载；脚本幂等
 python3 tools/merge_odds_csv.py
 
-# 1c. 抓取未开赛比赛实时赔率（The Odds API 免费层，写入 live_* 字段；市场优先用）
+# 1c. （可选，手动）抓取未开赛比赛实时赔率并写入 live_* 字段；CI 不自动跑
+#     页面上的「🔄 抓取本联赛未开赛赔率」按钮已可按需抓取（结果只存本机浏览器），脚本用于批量/离线
 #     key 放环境变量 ODDS_API_KEY 或仓库根 .odds_api_key（已 gitignore）；--offline 用缓存不耗额度
 ODDS_API_KEY=xxx python3 tools/fetch_upcoming_odds.py
 
