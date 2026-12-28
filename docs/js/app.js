@@ -840,6 +840,92 @@ function renderLiveDetailCard(r) {
     html += `</div>`;
     return html;
 }
+/** 大白话总结：机构赔率 → 我的判断 → 大小球 → 亚盘 → 前五比分 */
+function renderPlainSummary(r) {
+    const src = r.predictionSource || { type: 'model', label: '模型' };
+    const hName = r.hShort || '主队';
+    const aName = r.aShort || '客队';
+    const total = (r.homeWinProb + r.drawProb + r.awayWinProb) || 1;
+    const hp = r.homeWinProb / total, dp = r.drawProb / total, ap = r.awayWinProb / total;
+    const outcomeTxt = r.predictedOutcome === 'HOME' ? `${hName}（主队）取胜`
+        : r.predictedOutcome === 'AWAY' ? `${aName}（客队）取胜` : '双方打平';
+    const lines = [];
+
+    // 1) 机构赔率
+    if (src.type === 'market' && src.odds) {
+        const or = src.overround ? `，抽水约 ${((src.overround - 1) * 100).toFixed(1)}%` : '';
+        lines.push(`这场比赛机构开出的胜平负赔率是：<strong>主胜 ${src.odds[0].toFixed(2)} / 平局 ${src.odds[1].toFixed(2)} / 客胜 ${src.odds[2].toFixed(2)}</strong>（${src.label}${or}）。`);
+    } else if (r.odds) {
+        lines.push(`页面没抓到机构赔率，按你填的赔率算：<strong>主胜 ${r.odds.home.toFixed(2)} / 平局 ${r.odds.draw.toFixed(2)} / 客胜 ${r.odds.away.toFixed(2)}</strong>。`);
+    } else {
+        lines.push('这场比赛没有机构赔率，下面的判断来自模型自己算的概率（射正泊松 + Elo）。');
+    }
+
+    // 2) 胜平负 + 最可能比分
+    const psh = r.predictedHomeScore, psa = r.predictedAwayScore;
+    const modeOutcome = psh > psa ? 'HOME' : psh < psa ? 'AWAY' : 'DRAW';
+    const modeNote = modeOutcome !== r.predictedOutcome
+        ? `（单个比分最可能是 ${psh}:${psa}，但把所有比分按胜平负汇总后，${outcomeTxt}的总概率最高）`
+        : '';
+    lines.push(`我的预测是 <strong>${outcomeTxt}</strong>：主胜 ${(hp * 100).toFixed(1)}%、平局 ${(dp * 100).toFixed(1)}%、客胜 ${(ap * 100).toFixed(1)}%，最可能的比分是 <strong>${psh}:${psa}</strong>${modeNote}。`);
+
+    // 3) 大小球
+    const d = r.liveDetail;
+    const lamTot = (r.poissonResult && r.poissonResult.homeXg != null && r.poissonResult.awayXg != null)
+        ? r.poissonResult.homeXg + r.poissonResult.awayXg : null;
+    if (d && d.live_ou_line != null) {
+        const line = d.live_ou_line;
+        const io = 1 / d.live_ou_over, iu = 1 / d.live_ou_under;
+        const pOver = io / (io + iu);
+        const isHalf = Math.abs((Math.abs(line) % 1) - 0.5) < 1e-9;
+        let modelOver = null;
+        if (isHalf && lamTot != null) {
+            const k = Math.floor(line);
+            let pLe = 0;
+            for (let i = 0; i <= k; i++) pLe += poissonPmfLocal(i, lamTot);
+            modelOver = 1 - pLe;
+        }
+        const useP = modelOver != null ? modelOver : pOver;
+        const pickTxt = useP >= 0.5 ? '大球' : '小球';
+        const probTxt = modelOver != null
+            ? `我算出大 ${line} 的概率是 ${(modelOver * 100).toFixed(1)}%`
+            : `去水隐含大球概率 ${(pOver * 100).toFixed(1)}%`;
+        lines.push(`机构开出的大小球盘口是 <strong>${line} 球</strong>（大 ${d.live_ou_over.toFixed(2)} / 小 ${d.live_ou_under.toFixed(2)}，${d.live_ou_books} 家${d.live_ou_src === 'pinnacle' ? '·Pinnacle' : '·平均'}）；我预测本场偏 <strong>${pickTxt}</strong>（${probTxt}${lamTot != null ? `，两队合计预期进球 ${lamTot.toFixed(2)} 个` : ''}）。`);
+    } else if (lamTot != null) {
+        let pLe = 0;
+        for (let i = 0; i <= 2; i++) pLe += poissonPmfLocal(i, lamTot);
+        const pOver = 1 - pLe;
+        lines.push(`这次没拉取大小球盘口；按我的比分模型，两队合计预期进球 ${lamTot.toFixed(2)} 个，大 2.5 球概率 ${(pOver * 100).toFixed(1)}%，更偏向 <strong>${pOver >= 0.5 ? '大球' : '小球'}</strong>。`);
+    }
+
+    // 4) 亚盘
+    if (d && d.live_ah_line != null) {
+        const line = d.live_ah_line;
+        const ih = 1 / d.live_ah_home, ia = 1 / d.live_ah_away;
+        const pH = ih / (ih + ia), pA = ia / (ih + ia);
+        const lineTxt = line === 0 ? '平手盘（主队不让球）'
+            : line > 0 ? `主队受让 ${line} 球` : `主队让 ${-line} 球`;
+        lines.push(`机构亚盘开的是 <strong>${lineTxt}</strong>（主 ${d.live_ah_home.toFixed(2)} / 客 ${d.live_ah_away.toFixed(2)}，${d.live_ah_books} 家${d.live_ah_src === 'pinnacle' ? '·Pinnacle' : '·平均'}）；去水后主队赢盘 ${(pH * 100).toFixed(1)}%、客队赢盘 ${(pA * 100).toFixed(1)}%，我更偏向 <strong>${pH >= pA ? hName + '（主队）' : aName + '（客队）'}赢盘</strong>${line === 0 ? '（打平则退款）' : ''}。`);
+    }
+
+    // 5) 前五比分
+    const scores = (r.poissonResult && r.poissonResult.scoreProbabilities) || [];
+    if (scores.length) {
+        const top5 = scores.slice(0, 5).map(s => `<strong>${s.home}:${s.away}</strong>（${(s.probability * 100).toFixed(1)}%）`).join('、');
+        lines.push(`我预测概率最高的五个比分是：${top5}。`);
+        if (d && d.live_cs && d.live_cs.length) {
+            const mtop = d.live_cs[0];
+            lines.push(`机构的正确比分盘最看好 <strong>${mtop.h}:${mtop.a}</strong>（市场概率 ${(mtop.p * 100).toFixed(1)}%），可以对照着看。`);
+        }
+    }
+
+    const fit = r.poissonResult && r.poissonResult.xgFit;
+    return `<div class="card plain-summary">
+        <div class="card-title">📝 用大白话说结论</div>
+        ${lines.map(t => `<div class="ps-line">${t}</div>`).join('')}
+        <div class="ps-foot">以上概率来自市场赔率去水${fit && fit.method && fit.method !== '1x2' ? ' + 大小球/亚盘联合反解' : ''}；足球单场随机性大，仅供参考。</div>
+    </div>`;
+}
 function renderResult(r) {
     const c = document.getElementById('result');
     c.style.display = 'block';
@@ -861,6 +947,8 @@ function renderResult(r) {
         <div class="confidence-text">最高概率: <strong>${r.confidence}%</strong></div>
         <div class="confidence-text" style="font-size:0.78rem;opacity:.85">${srcLine}</div>
     </div>
+
+    ${renderPlainSummary(r)}
 
     <div class="card">
         <div class="card-title" style="margin-bottom:4px">🎲 胜平负概率</div>
