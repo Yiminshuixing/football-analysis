@@ -230,3 +230,30 @@ body {
 .ps-line { font-size: 0.92rem; line-height: 1.75; color: var(--text); margin-bottom: 6px; }
 .ps-line strong { color: var(--primary); }
 .ps-foot { font-size: 0.75rem; color: var(--text-secondary); margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+
+/* 我所在机构赔率输入 */
+.my-odds-box { margin-top: 6px; padding: 12px 12px 4px; border: 1px dashed var(--primary); border-radius: var(--radius-sm); background: rgba(26,115,232,0.04); }
+.my-odds-title { font-size: 0.88rem; font-weight: 600; color: var(--primary); margin-bottom: 4px; }
+.my-odds-hint { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 10px; }
+
+/* 在你所在机构怎么下注 */
+.my-book-card { border-left: 4px solid var(--accent); }
+.mb-reco { font-size: 0.92rem; line-height: 1.65; padding: 10px 12px; border-radius: var(--radius-sm); margin-bottom: 10px; }
+.mb-reco.go { background: rgba(52,168,83,0.10); border: 1px solid rgba(52,168,83,0.4); color: #137333; }
+.mb-reco.no { background: rgba(95,99,104,0.08); border: 1px solid var(--border); color: var(--text); }
+.mb-reco strong { font-size: 0.98rem; }
+.mb-more { font-size: 0.82rem; color: var(--text-secondary); margin: -4px 0 10px 2px; }
+.mb-table { display: flex; flex-direction: column; gap: 4px; }
+.mb-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 0.8rem; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.02); }
+.mb-row.pos { background: rgba(52,168,83,0.08); }
+.mb-mk { color: var(--text-secondary); min-width: 44px; }
+.mb-bet { font-weight: 600; min-width: 62px; }
+.mb-prob, .mb-fair, .mb-odds { color: var(--text-secondary); }
+.mb-odds strong { color: var(--text); }
+.mb-ev { font-weight: 700; margin-left: auto; }
+.mb-ev.pos { color: #137333; }
+.mb-ev.neg { color: var(--danger); }
+.mb-tag { font-size: 0.72rem; padding: 1px 6px; border-radius: 10px; white-space: nowrap; }
+.mb-tag.go { background: #137333; color: #fff; }
+.mb-tag.no { background: rgba(95,99,104,0.15); color: var(--text-secondary); }
+.mb-foot { font-size: 0.74rem; color: var(--text-secondary); line-height: 1.55; margin-top: 8px; }

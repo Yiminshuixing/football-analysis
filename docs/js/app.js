@@ -385,6 +385,7 @@ async function fetchMatchDetails(m, rec, row) {
     // 5 分钟内同一场已拉过：直接复用，不重复消耗额度
     if (m.live_cs && m.live_detail_ts && Date.now() - m.live_detail_ts < ODDS_API.DETAIL_TTL) {
         if (extra) extra.textContent = formatDetailLine(m);
+        if (state.homeTeam && state.awayTeam && m.home_team_id === state.homeTeam.id && m.away_team_id === state.awayTeam.id) syncMyOddsInputs(m);
         return;
     }
     if (extra) extra.textContent = '⏳ 正在拉取大小球 / 亚盘 / 比分（3 credits）...';
@@ -400,6 +401,8 @@ async function fetchMatchDetails(m, rec, row) {
         det.live_detail_ts = Date.now();
         Object.assign(m, det);
         if (rec) Object.assign(rec, det);
+        // 若当前选中的正是这场，刷新「我所在机构赔率」里大小球 / 亚盘输入框的显示与盘口线文案
+        if (state.homeTeam && state.awayTeam && m.home_team_id === state.homeTeam.id && m.away_team_id === state.awayTeam.id) syncMyOddsInputs(m);
         if (extra) extra.textContent = formatDetailLine(m);
         if (row && row.classList) row.classList.add('has-detail');
         const rest = (remaining != null && remaining !== '') ? ` · 本月剩余额度 ${remaining}` : '';
@@ -436,6 +439,9 @@ function pickTeamsFromList(m, rec, row) {
             setVal('oddsHome', oh); setVal('oddsDraw', od); setVal('oddsAway', oa);
         }
     }
+    // 换比赛：清空上一场「我所在机构赔率」，并按本场已拉到的明细显示/隐藏大小球、亚盘输入框
+    clearMyOdds();
+    syncMyOddsInputs(m);
     const hs = document.getElementById('homeSuggestions');
     const as = document.getElementById('awaySuggestions');
     if (hs && hs.classList) hs.classList.remove('show');
@@ -659,10 +665,74 @@ function clearOddsInputs() {
         if (el) el.value = '';
     }
 }
+/** 清空「我所在机构赔率」输入框（换比赛 / 手动改队时避免残留上一场价格） */
+function clearMyOdds() {
+    for (const id of ['myOddsHome', 'myOddsDraw', 'myOddsAway', 'myOuOver', 'myOuUnder', 'myAhHome', 'myAhAway']) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    }
+}
+/** 按已拉取的明细显示/隐藏「我机构大小球 / 亚盘」输入框，并更新盘口线文案 */
+function syncMyOddsInputs(m) {
+    const ouGroup = document.getElementById('myOuGroup');
+    const ahGroup = document.getElementById('myAhGroup');
+    const hasOu = !!(m && m.live_ou_line != null);
+    const hasAh = !!(m && m.live_ah_line != null);
+    if (ouGroup) ouGroup.style.display = hasOu ? 'grid' : 'none';
+    if (ahGroup) ahGroup.style.display = hasAh ? 'grid' : 'none';
+    if (hasOu) {
+        const a = document.getElementById('myOuOverLabel');
+        const b = document.getElementById('myOuUnderLabel');
+        if (a) a.textContent = `我机构 · 大 ${m.live_ou_line}`;
+        if (b) b.textContent = `我机构 · 小 ${m.live_ou_line}`;
+    }
+    if (hasAh) {
+        const a = document.getElementById('myAhHomeLabel');
+        const b = document.getElementById('myAhAwayLabel');
+        if (a) a.textContent = `我机构 · 亚盘 主${fmtHandicap(m.live_ah_line)}`;
+        if (b) b.textContent = `我机构 · 亚盘 客${fmtHandicap(-m.live_ah_line)}`;
+    }
+}
+/** 读取「我所在机构赔率」：每组要么全填（>1），要么全空 */
+function readMyOdds() {
+    const num = (id) => {
+        const el = document.getElementById(id);
+        const v = el && typeof el.value === 'string' ? el.value.trim() : '';
+        return v === '' ? null : parseFloat(v);
+    };
+    const group = (ids, name) => {
+        const vals = ids.map(num);
+        const filled = vals.filter(v => v != null).length;
+        if (filled === 0) return { vals: null };
+        if (filled < vals.length || vals.some(x => !(x > 1))) return { error: `${name}赔率要么都填（>1），要么都留空` };
+        return { vals };
+    };
+    const g12 = group(['myOddsHome', 'myOddsDraw', 'myOddsAway'], '我机构胜平负');
+    if (g12.error) return { error: g12.error };
+    const gou = group(['myOuOver', 'myOuUnder'], '我机构大小球');
+    if (gou.error) return { error: gou.error };
+    const gah = group(['myAhHome', 'myAhAway'], '我机构亚盘');
+    if (gah.error) return { error: gah.error };
+    return {
+        home: g12.vals ? g12.vals[0] : null,
+        draw: g12.vals ? g12.vals[1] : null,
+        away: g12.vals ? g12.vals[2] : null,
+        ouOver: gou.vals ? gou.vals[0] : null,
+        ouUnder: gou.vals ? gou.vals[1] : null,
+        ahHome: gah.vals ? gah.vals[0] : null,
+        ahAway: gah.vals ? gah.vals[1] : null,
+    };
+}
 function initInputs() {
-    // 手动改球队时清掉旧赔率，避免残留上一场点击带进来的赔率
-    setupTeamInput('homeInput', 'homeSuggestions', (t) => { if (t !== state.homeTeam) clearOddsInputs(); state.homeTeam = t; updateBtn(); });
-    setupTeamInput('awayInput', 'awaySuggestions', (t) => { if (t !== state.awayTeam) clearOddsInputs(); state.awayTeam = t; updateBtn(); });
+    // 手动改球队时清掉旧赔率（市场赔率 + 我机构赔率），避免残留上一场点击带进来的赔率
+    setupTeamInput('homeInput', 'homeSuggestions', (t) => {
+        if (t !== state.homeTeam) { clearOddsInputs(); clearMyOdds(); syncMyOddsInputs(null); }
+        state.homeTeam = t; updateBtn();
+    });
+    setupTeamInput('awayInput', 'awaySuggestions', (t) => {
+        if (t !== state.awayTeam) { clearOddsInputs(); clearMyOdds(); syncMyOddsInputs(null); }
+        state.awayTeam = t; updateBtn();
+    });
 }
 function updateBtn() {
     document.getElementById('predictBtn').disabled = !(state.homeTeam && state.awayTeam && state.homeTeam.id !== state.awayTeam.id);
@@ -674,7 +744,10 @@ async function doPredict() {
     if (state.homeTeam.id === state.awayTeam.id) { showError('主队和客队不能相同'); return; }
 
     // 赔率改为可选：三项都填 → 作为市场概率（若赛程记录里没有更优赔率）；都留空 → 模型兜底
-    const rawOdds = ['oddsHome', 'oddsDraw', 'oddsAway'].map(id => document.getElementById(id).value.trim());
+    const rawOdds = ['oddsHome', 'oddsDraw', 'oddsAway'].map(id => {
+        const el = document.getElementById(id);
+        return el && typeof el.value === 'string' ? el.value.trim() : '';
+    });
     const filled = rawOdds.filter(v => v !== '').length;
     let userOdds = null;
     if (filled > 0) {
@@ -682,6 +755,12 @@ async function doPredict() {
         if (filled < 3 || o.some(x => !(x > 1))) { showError('赔率三项要么都填（>1），要么都留空'); return; }
         userOdds = { home: o[0], draw: o[1], away: o[2] };
     }
+
+    // 我所在机构的赔率（可选）：不填则默认用拉取的赔率；填了用来算期望回报 / 下注建议
+    const myOdds = readMyOdds();
+    if (myOdds.error) { showError(myOdds.error); return; }
+    // 没抓到市场赔率也没填上面三格、只填了我机构胜平负 → 用我机构赔率作为市场概率来源
+    if (!userOdds && myOdds.home != null) userOdds = { home: myOdds.home, draw: myOdds.draw, away: myOdds.away };
 
     showLoading('🔮 计算预测中...');
     await new Promise(r => setTimeout(r, 50));
@@ -711,11 +790,14 @@ async function doPredict() {
 
         hideLoading();
         const hasLiveDetail = fixture && (fixture.live_cs || fixture.live_ou_line != null || fixture.live_ah_line != null);
+        // 旧「赔率分析」卡里的「你的赔率」：优先用我机构赔率，否则用上面市场/手动赔率
+        const my12 = myOdds.home != null ? { home: myOdds.home, draw: myOdds.draw, away: myOdds.away } : null;
         renderResult({
             ...r,
             hName: teamDisplay(state.homeTeam.id), aName: teamDisplay(state.awayTeam.id),
             hShort: teamShort(state.homeTeam.id), aShort: teamShort(state.awayTeam.id),
-            homeRecent, awayRecent, h2h, odds: userOdds,
+            homeRecent, awayRecent, h2h, odds: my12 || userOdds,
+            myOdds,
             avg: Math.round((r.baseline.homeGoals + r.baseline.awayGoals) * 100) / 100,
             liveDetail: hasLiveDetail ? fixture : null,
         });
@@ -840,7 +922,121 @@ function renderLiveDetailCard(r) {
     html += `</div>`;
     return html;
 }
-/** 大白话总结：机构赔率 → 我的判断 → 大小球 → 亚盘 → 前五比分 */
+/** 大小球公平概率：半线且已有 λ 时用模型概率，否则用拉取赔率去水 */
+function ouFairProbs(r) {
+    const d = r.liveDetail;
+    if (!d || d.live_ou_line == null) return null;
+    const line = d.live_ou_line;
+    const io = 1 / d.live_ou_over, iu = 1 / d.live_ou_under;
+    const pMarket = io / (io + iu);
+    const lamTot = (r.poissonResult && r.poissonResult.homeXg != null && r.poissonResult.awayXg != null)
+        ? r.poissonResult.homeXg + r.poissonResult.awayXg : null;
+    const isHalf = Math.abs((Math.abs(line) % 1) - 0.5) < 1e-9;
+    let pOver = pMarket, fromModel = false;
+    if (isHalf && lamTot != null) {
+        const k = Math.floor(line);
+        let pLe = 0;
+        for (let i = 0; i <= k; i++) pLe += poissonPmfLocal(i, lamTot);
+        pOver = 1 - pLe; fromModel = true;
+    }
+    return { line, pOver, pUnder: 1 - pOver, pMarket, fromModel };
+}
+/** 结合「拉取的市场概率 + 我所在机构的赔率」：逐项算期望回报，给出下注建议 */
+function computeMyBookReco(r) {
+    const my = r.myOdds || {};
+    const src = r.predictionSource || { type: 'model' };
+    const total = (r.homeWinProb + r.drawProb + r.awayWinProb) || 1;
+    const hp = r.homeWinProb / total, dp = r.drawProb / total, ap = r.awayWinProb / total;
+    const cands = [];
+    const add = (market, bet, prob, odds, source) => {
+        if (!(odds > 1) || !(prob > 0)) return;
+        cands.push({ market, bet, prob, odds, fair: 1 / prob, ev: prob * odds - 1, source });
+    };
+
+    // 胜平负：填了我机构赔率就用它，没填默认用拉取的市场赔率
+    const hasMy12 = my.home != null;
+    const m12 = hasMy12 ? [my.home, my.draw, my.away] : (src.type === 'market' && src.odds ? src.odds : null);
+    if (m12) {
+        const names = ['主胜', '平局', '客胜'];
+        const ps = [hp, dp, ap];
+        for (let i = 0; i < 3; i++) add('胜平负', names[i], ps[i], m12[i], hasMy12 ? 'my' : 'market');
+    }
+
+    // 大小球
+    const d = r.liveDetail;
+    const ou = ouFairProbs(r);
+    if (ou) {
+        const hasMy = my.ouOver != null;
+        add('大小球', `大 ${ou.line}`, ou.pOver, hasMy ? my.ouOver : d.live_ou_over, hasMy ? 'my' : 'market');
+        add('大小球', `小 ${ou.line}`, ou.pUnder, hasMy ? my.ouUnder : d.live_ou_under, hasMy ? 'my' : 'market');
+    }
+
+    // 亚盘：去水概率 pH/pA 已把走盘退款留在 1-pH-pA 里 → EV = pH*(odds-1) - pA
+    if (d && d.live_ah_line != null) {
+        const ih = 1 / d.live_ah_home, ia = 1 / d.live_ah_away;
+        const pH = ih / (ih + ia), pA = ia / (ih + ia);
+        const hasMy = my.ahHome != null;
+        const oH = hasMy ? my.ahHome : d.live_ah_home;
+        const oA = hasMy ? my.ahAway : d.live_ah_away;
+        const lineTxt = fmtHandicap(d.live_ah_line);
+        if (oH > 1 && pH > 0) cands.push({ market: '亚盘', bet: `主 ${lineTxt}`, prob: pH, odds: oH, fair: 1 / pH, ev: pH * (oH - 1) - pA, source: hasMy ? 'my' : 'market' });
+        if (oA > 1 && pA > 0) cands.push({ market: '亚盘', bet: `客 ${fmtHandicap(-d.live_ah_line)}`, prob: pA, odds: oA, fair: 1 / pA, ev: pA * (oA - 1) - pH, source: hasMy ? 'my' : 'market' });
+    }
+
+    if (!cands.length) return null;
+    const sorted = cands.slice().sort((x, y) => y.ev - x.ev);
+    const positives = sorted.filter(c => c.ev > 0);
+    const hasMyOdds = my.home != null || my.ouOver != null || my.ahHome != null;
+    return { cands: sorted, positives, best: sorted[0], hasMyOdds };
+}
+/** 大白话总结里的下注建议一句话 */
+function myBookSummaryText(r) {
+    const rec = computeMyBookReco(r);
+    if (!rec) return null;
+    const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
+    const betTxt = (c) => `<strong>${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}</strong>（期望回报 ${pct(c.ev)}）`;
+    const prefix = rec.hasMyOdds ? '结合你所在机构的赔率算' : '你没填所在机构的赔率，默认按拉取的赔率算';
+    if (rec.positives.length) {
+        const top = rec.positives.slice(0, 3).map(betTxt).join('、');
+        return `${prefix}，在你所在机构值得下注的是：${top}。`;
+    }
+    const b = rec.best;
+    const tail = rec.hasMyOdds ? '建议<strong>不下注</strong>。' : '建议不下注（填上你机构的赔率，才能看出你那边有没有划算的注）。';
+    return `${prefix}，没有正期望的注：最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}（期望回报 ${pct(b.ev)}），${tail}`;
+}
+/** 独立卡片：在你所在机构怎么下注（逐项公平概率 / 公平赔率 / 机构赔率 / 期望回报） */
+function renderMyBookCard(r) {
+    const rec = computeMyBookReco(r);
+    if (!rec) return '';
+    const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
+    let html = `<div class="card my-book-card"><div class="card-title">🏦 在你所在机构怎么下注${rec.hasMyOdds ? '' : '（未填机构赔率，默认按拉取赔率算）'}</div>`;
+    if (rec.positives.length) {
+        const top = rec.positives[0];
+        html += `<div class="mb-reco go">✅ 推荐下注：<strong>${top.market} · ${top.bet} @ ${top.odds.toFixed(2)}</strong>　期望回报 <strong>${pct(top.ev)}</strong>（公平概率 ${(top.prob * 100).toFixed(1)}%，公平赔率 ${top.fair.toFixed(2)}，每 100 元期望赚 ${(top.ev * 100).toFixed(1)} 元）</div>`;
+        if (rec.positives.length > 1) {
+            html += `<div class="mb-more">另外还有：${rec.positives.slice(1, 4).map(c => `${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}（${pct(c.ev)}）`).join('、')}</div>`;
+        }
+    } else {
+        const b = rec.best;
+        html += `<div class="mb-reco no">🚫 没有正期望的注，建议<strong>不下注</strong>。最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}，期望回报 ${pct(b.ev)}。</div>`;
+    }
+    html += `<div class="mb-table">`;
+    for (const c of rec.cands) {
+        const pos = c.ev > 0;
+        html += `<div class="mb-row${pos ? ' pos' : ''}">
+            <span class="mb-mk">${c.market}</span>
+            <span class="mb-bet">${c.bet}</span>
+            <span class="mb-prob">公平概率 ${(c.prob * 100).toFixed(1)}%</span>
+            <span class="mb-fair">公平赔率 ${c.fair.toFixed(2)}</span>
+            <span class="mb-odds">${c.source === 'my' ? '你机构' : '拉取'} <strong>${c.odds.toFixed(2)}</strong></span>
+            <span class="mb-ev ${pos ? 'pos' : 'neg'}">期望 ${pct(c.ev)}</span>
+            <span class="mb-tag ${pos ? 'go' : 'no'}">${pos ? '值得下注' : '不划算'}</span>
+        </div>`;
+    }
+    html += `</div><div class="mb-foot">口径：概率用拉取的市场赔率去水结果（比零售机构更准，所以不拿你机构的赔率反推概率），你机构的赔率只用来算期望回报；期望回报 = 概率 × 赔率 − 1；亚盘按去水概率估算（走盘退款已近似）；没填机构赔率时默认用拉取赔率本身计算。</div></div>`;
+    return html;
+}
+/** 大白话总结：机构赔率 → 我的判断 → 大小球 → 亚盘 → 前五比分 → 我机构下注建议 */
 function renderPlainSummary(r) {
     const src = r.predictionSource || { type: 'model', label: '模型' };
     const hName = r.hShort || '主队';
@@ -919,6 +1115,10 @@ function renderPlainSummary(r) {
         }
     }
 
+    // 6) 我所在机构的下注建议
+    const recLine = myBookSummaryText(r);
+    if (recLine) lines.push(recLine);
+
     const fit = r.poissonResult && r.poissonResult.xgFit;
     return `<div class="card plain-summary">
         <div class="card-title">📝 用大白话说结论</div>
@@ -949,6 +1149,8 @@ function renderResult(r) {
     </div>
 
     ${renderPlainSummary(r)}
+
+    ${renderMyBookCard(r)}
 
     <div class="card">
         <div class="card-title" style="margin-bottom:4px">🎲 胜平负概率</div>

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#1a73e8">
     <meta name="description" content="足彩泊松分析 — 市场赔率优先（Pinnacle/平均收盘），无赔率时用射正泊松 + Elo 模型兜底">
     <title>⚽ 足彩泊松分析</title>
-    <link rel="stylesheet" href="css/style.css?v=20261228g">
+    <link rel="stylesheet" href="css/style.css?v=20261228h">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" type="image/svg+xml" href="icon.svg">
 </head>
@@ -65,22 +65,61 @@
 
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:4px">
                 <div class="form-group">
-                    <label class="form-label">主胜赔率（可选）</label>
+                    <label class="form-label">主胜赔率（市场/抓取）</label>
                     <input class="form-input" type="number" id="oddsHome" step="0.01" min="1.01" placeholder="如 1.80">
                 </div>
                 <div class="form-group">
-                    <label class="form-label">平局赔率（可选）</label>
+                    <label class="form-label">平局赔率（市场/抓取）</label>
                     <input class="form-input" type="number" id="oddsDraw" step="0.01" min="1.01" placeholder="如 3.40">
                 </div>
                 <div class="form-group">
-                    <label class="form-label">客胜赔率（可选）</label>
+                    <label class="form-label">客胜赔率（市场/抓取）</label>
                     <input class="form-input" type="number" id="oddsAway" step="0.01" min="1.01" placeholder="如 3.50">
+                </div>
+            </div>
+
+            <div class="my-odds-box" id="myOddsBox">
+                <div class="my-odds-title">🏦 我所在机构的赔率（可选 · 不填则默认用上面拉取的数值计算）</div>
+                <div class="my-odds-hint">填你在自己下注平台看到的赔率。填了会结合「拉取的市场概率 + 你机构的赔率」计算期望回报，并在结果里明确告诉你：在你那边下哪一注划算。</div>
+                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+                    <div class="form-group">
+                        <label class="form-label">我机构 · 主胜</label>
+                        <input class="form-input" type="number" id="myOddsHome" step="0.01" min="1.01" placeholder="主胜赔率">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">我机构 · 平局</label>
+                        <input class="form-input" type="number" id="myOddsDraw" step="0.01" min="1.01" placeholder="平局赔率">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">我机构 · 客胜</label>
+                        <input class="form-input" type="number" id="myOddsAway" step="0.01" min="1.01" placeholder="客胜赔率">
+                    </div>
+                </div>
+                <div id="myOuGroup" style="display:none;grid-template-columns:1fr 1fr;gap:8px">
+                    <div class="form-group">
+                        <label class="form-label" id="myOuOverLabel">我机构 · 大球</label>
+                        <input class="form-input" type="number" id="myOuOver" step="0.01" min="1.01" placeholder="大球赔率">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" id="myOuUnderLabel">我机构 · 小球</label>
+                        <input class="form-input" type="number" id="myOuUnder" step="0.01" min="1.01" placeholder="小球赔率">
+                    </div>
+                </div>
+                <div id="myAhGroup" style="display:none;grid-template-columns:1fr 1fr;gap:8px">
+                    <div class="form-group">
+                        <label class="form-label" id="myAhHomeLabel">我机构 · 亚盘主队</label>
+                        <input class="form-input" type="number" id="myAhHome" step="0.01" min="1.01" placeholder="主队盘口赔率">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" id="myAhAwayLabel">我机构 · 亚盘客队</label>
+                        <input class="form-input" type="number" id="myAhAway" step="0.01" min="1.01" placeholder="客队盘口赔率">
+                    </div>
                 </div>
             </div>
             <div style="font-size:0.78rem;color:var(--text-secondary);margin:-4px 0 6px">
                 概率优先取市场赔率（Pinnacle 收盘 → 平均收盘 → 开盘 → 实时 → 你填的赔率）；都留空则用射正泊松 + Elo 模型兜底。<br>
                 未开赛比赛没有赔率时，点上方 <strong>🔄 抓取本联赛未开赛赔率</strong> 拉取胜平负盘口（The Odds API 免费层，每联赛 1 次额度；结果只作用于当前页面）。<br>
-                再在列表里<strong>点选具体比赛</strong>，会额外拉取该场的大小球、亚盘、正确比分（单场接口，3 次额度），预测结果里会同步显示。<br>
+                再在列表里<strong>点选具体比赛</strong>，会额外拉取该场的大小球、亚盘、正确比分（单场接口，3 次额度），预测结果里会同步显示；下方「我所在机构的赔率」会按拉到的盘口自动出现大小球/亚盘输入框。<br>
                 想把抓到的赔率存进仓库 JSON：本地运行 <code>python tools/fetch_upcoming_odds.py</code>，或在 GitHub Actions 手动运行「抓取未开赛赔率并写入仓库」。
             </div>
 
@@ -109,7 +148,7 @@
         </small>
     </footer>
 
-    <script src="js/models.js?v=20261228g"></script>
-    <script src="js/app.js?v=20261228g"></script>
+    <script src="js/models.js?v=20261228h"></script>
+    <script src="js/app.js?v=20261228h"></script>
 </body>
 </html>
