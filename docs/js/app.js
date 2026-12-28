@@ -1120,6 +1120,7 @@ function renderMyBookCard(r) {
             if (so && Math.abs(my.home - so[0]) <= 0.03 && Math.abs(my.draw - so[1]) <= 0.03 && Math.abs(my.away - so[2]) <= 0.03) {
                 t += '，而且和拉取的赔率几乎一样（自己跟自己比，必然为负）';
             }
+            t += `；这个抽水下随便下一注，长期平均每 100 元亏约 <strong>${(ov / (100 + ov) * 100).toFixed(1)} 元</strong>`;
             parts.push(t);
             if (so) {
                 const low = (mine, mkt) => `${mine.toFixed(2)}（拉取 ${mkt.toFixed(2)}，低 ${(((mkt - mine) / mkt) * 100).toFixed(1)}%）`;
