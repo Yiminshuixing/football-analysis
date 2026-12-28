@@ -434,6 +434,38 @@ function ahCoverProb(g, line, maxGoals = 10) {
 }
 
 /**
+ * 亚盘（让球盘）：主队让球线 line 下主队赢盘 / 客队赢盘 / 走盘的真实概率。
+ * 四分之一盘拆两半取平均（无走盘）。line 为负表示主队让球（如 -1 主让 1 球），正表示主队受让。
+ */
+function ahResultProbs(g, line, maxGoals = 10) {
+    const n = maxGoals + 1;
+    const one = (l) => {
+        let ph = 0, pa = 0, pp = 0;
+        for (let h = 0; h <= maxGoals; h++) {
+            for (let a = 0; a <= maxGoals; a++) {
+                const d = h - a + l;
+                const p = g[h * n + a];
+                if (d > 1e-9) ph += p;
+                else if (d < -1e-9) pa += p;
+                else pp += p;
+            }
+        }
+        return { ph, pa, pp };
+    };
+    const q = Math.round(line * 4);
+    if (Math.abs(q % 2) === 1) {
+        const x = one(line - 0.25), y = one(line + 0.25);
+        return { pH: (x.ph + y.ph) / 2, pA: (x.pa + y.pa) / 2, pPush: (x.pp + y.pp) / 2 };
+    }
+    const r = one(line);
+    return { pH: r.ph, pA: r.pa, pPush: r.pp };
+}
+/** 由 (λ主, λ客, ρ) 直接算任意让球线下的赢盘概率 */
+function ahProbsFromXg(homeXg, awayXg, rho, line) {
+    return ahResultProbs(buildFullScoreGrid(homeXg, awayXg, rho), line);
+}
+
+/**
  * 联合约束反解 (λ主, λ客)：1x2 两个概率 + 可选的大小球 / 亚盘约束，
  * 用 Gauss-Newton 最小化加权残差平方和（2 个未知数、2~4 个方程）。
  * targets: [{ kind: 'hw'|'draw'|'away'|'over'|'ah', target, weight, line? }]
