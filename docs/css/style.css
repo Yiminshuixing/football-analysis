@@ -246,6 +246,13 @@ body {
 .mb-why { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.65; margin: -2px 0 10px; padding: 0 2px; }
 .mb-reco strong { font-size: 0.98rem; }
 .mb-more { font-size: 0.82rem; color: var(--text-secondary); margin: -4px 0 10px 2px; }
+.mb-history { font-size: 0.85rem; line-height: 1.65; padding: 10px 12px; border-radius: var(--radius-sm); margin-bottom: 10px; background: rgba(26,115,232,0.06); border: 1px dashed rgba(26,115,232,0.4); color: var(--text); }
+.mb-history.mini { padding: 8px 12px; font-size: 0.82rem; background: rgba(0,0,0,0.02); border: 1px dashed var(--border); color: var(--text-secondary); }
+.mb-h-title { font-weight: 700; margin-bottom: 4px; }
+.mb-h-lean { margin-bottom: 4px; }
+.mb-h-note { font-size: 0.8rem; color: var(--text-secondary); }
+.mb-h-why { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 4px; }
+.mb-h-link { font-size: 0.82rem; margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--border); }
 .mb-table { display: flex; flex-direction: column; gap: 4px; }
 .mb-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 0.8rem; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.02); }
 .mb-row.pos { background: rgba(52,168,83,0.08); }

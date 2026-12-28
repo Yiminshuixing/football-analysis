@@ -980,6 +980,130 @@ function renderLiveDetailCard(r) {
     html += `</div>`;
     return html;
 }
+/** 不看赔率、按历史数据综合评（两队近期成绩 + 过往交锋 + 独立模型概率）
+ *  —— 没有赔率时这是主判断；有赔率但全部低于门槛时，作为「最终建议」的第二层结论。
+ *  综合概率 = 独立模型（Elo + 泊松，基于赛季全部比赛）为基准，用近 5 场场均积分 + 交锋胜负率做小幅修正（最多约 ±7 个百分点）。 */
+function assessHistory(r) {
+    const hName = r.hShort || '主队', aName = r.aShort || '客队';
+    const mr = (r.modelResult && r.modelResult.homeWinProb != null)
+        ? r.modelResult
+        : { homeWinProb: r.homeWinProb, drawProb: r.drawProb, awayWinProb: r.awayWinProb };
+    const mt = (mr.homeWinProb + mr.drawProb + mr.awayWinProb) || 1;
+    const mH = mr.homeWinProb / mt, mD = mr.drawProb / mt, mA = mr.awayWinProb / mt;
+
+    const formOf = (list) => {
+        let w = 0, d = 0, l = 0, gf = 0, ga = 0;
+        for (const m of list || []) {
+            if (m.gf == null || m.ga == null) continue;
+            gf += m.gf; ga += m.ga;
+            if (m.result === 'W') w++; else if (m.result === 'L') l++; else d++;
+        }
+        const n = w + d + l;
+        return { n, w, d, l, gf, ga, pts: 3 * w + d, ppg: n ? (3 * w + d) / n : 0 };
+    };
+    const hf = formOf(r.homeRecent), af = formOf(r.awayRecent);
+    const hasForm = hf.n > 0 && af.n > 0;
+
+    const h2h = { n: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, last: '' };
+    for (const m of r.h2h || []) {
+        if (m.homeScore == null || m.awayScore == null) continue;
+        let isHome;
+        if (m.homeName === hName) isHome = true;
+        else if (m.awayName === hName) isHome = false;
+        else if (m.awayName === aName) isHome = true;
+        else if (m.homeName === aName) isHome = false;
+        else continue;
+        const gf = isHome ? m.homeScore : m.awayScore;
+        const ga = isHome ? m.awayScore : m.homeScore;
+        h2h.n++; h2h.gf += gf; h2h.ga += ga;
+        if (gf > ga) h2h.w++; else if (gf < ga) h2h.l++; else h2h.d++;
+        if (!h2h.last) h2h.last = `${m.homeName} ${m.homeScore}-${m.awayScore} ${m.awayName}`;
+    }
+    const hasH2h = h2h.n > 0;
+
+    const formDiff = hasForm ? hf.ppg - af.ppg : 0;           // -3 ~ +3
+    const h2hRate = hasH2h ? (h2h.w - h2h.l) / h2h.n : 0;     // -1 ~ +1
+    const shift = 0.012 * formDiff + 0.03 * h2hRate;
+    let pH = Math.max(0.02, mH + shift);
+    let pA = Math.max(0.02, mA - shift);
+    let pD = Math.max(0.02, 1 - pH - pA);
+    const pt = pH + pD + pA; pH /= pt; pD /= pt; pA /= pt;
+
+    const nameOf = (o) => o === 'HOME' ? `${hName}（主队）取胜` : o === 'AWAY' ? `${aName}（客队）取胜` : '双方打平';
+    const betOf = (o) => o === 'HOME' ? '主胜' : o === 'AWAY' ? '客胜' : '平局';
+    const modelLean = (mH >= mD && mH >= mA) ? 'HOME' : (mA >= mD && mA >= mH) ? 'AWAY' : 'DRAW';
+    const lean = (pH >= pD && pH >= pA) ? 'HOME' : (pA >= pD && pA >= pH) ? 'AWAY' : 'DRAW';
+    const probOfLean = lean === 'HOME' ? pH : lean === 'AWAY' ? pA : pD;
+    const mScore = (mr.predictedHomeScore != null ? mr.predictedHomeScore : r.predictedHomeScore);
+    const mScoreA = (mr.predictedAwayScore != null ? mr.predictedAwayScore : r.predictedAwayScore);
+
+    const pc = (x) => `${(x * 100).toFixed(1)}%`;
+    const lines = [];
+    if (hasForm) {
+        lines.push(`<strong>近期成绩</strong>：${hName} 近 ${hf.n} 场 ${hf.w}胜${hf.d}平${hf.l}负（进 ${hf.gf} 失 ${hf.ga}，场均 ${hf.ppg.toFixed(1)} 分）；${aName} 近 ${af.n} 场 ${af.w}胜${af.d}平${af.l}负（进 ${af.gf} 失 ${af.ga}，场均 ${af.ppg.toFixed(1)} 分）`);
+    }
+    if (hasH2h) {
+        lines.push(`<strong>过往交锋</strong>：近 ${h2h.n} 次 ${hName} ${h2h.w}胜${h2h.d}平${h2h.l}负（进 ${h2h.gf} 失 ${h2h.ga}）${h2h.last ? `，最近一次 ${h2h.last}` : ''}`);
+    }
+    lines.push(`<strong>历史模型</strong>（不看赔率，用赛季全部比赛算）：主胜 ${pc(mH)} / 平局 ${pc(mD)} / 客胜 ${pc(mA)}，最可能比分 ${mScore}:${mScoreA}`);
+
+    // 一句话说明综合倾向的来由
+    const notes = [];
+    notes.push(`模型本身偏 ${nameOf(modelLean)}（${pc(Math.max(mH, mD, mA))}）`);
+    if (hasForm) {
+        if (Math.abs(formDiff) < 0.25) notes.push('两队近期状态接近');
+        else notes.push(`${formDiff > 0 ? hName : aName} 近期状态更好（场均 ${Math.max(hf.ppg, af.ppg).toFixed(1)} 分 vs ${Math.min(hf.ppg, af.ppg).toFixed(1)} 分）`);
+    }
+    if (hasH2h) {
+        if (h2h.w > h2h.l) notes.push(`${hName} 交锋占优（${h2h.w}胜${h2h.d}平${h2h.l}负）`);
+        else if (h2h.l > h2h.w) notes.push(`${aName} 交锋占优（${hName} ${h2h.w}胜${h2h.d}平${h2h.l}负）`);
+        else notes.push('交锋记录基本打平');
+    }
+    if (!hasForm && !hasH2h) notes.length = 0;  // 没有近况/交锋数据时只说模型
+    const note = notes.length
+        ? (hasForm || hasH2h
+            ? `${notes.join('；')}${lean !== modelLean ? `；近况/交锋修正后综合转向 ${nameOf(lean)}` : ''}`
+            : '没有近期成绩和交锋数据，直接用历史模型概率')
+        : '';
+
+    const briefParts = [];
+    if (hasForm) briefParts.push(`近 ${hf.n} 场 ${hName} ${hf.w}胜${hf.d}平${hf.l}负、${aName} ${af.w}胜${af.d}平${af.l}负`);
+    if (hasH2h) briefParts.push(`近 ${h2h.n} 次交锋 ${hName} ${h2h.w}胜${h2h.d}平${h2h.l}负`);
+
+    return {
+        hf, af, h2h, hasForm, hasH2h, model: { pH: mH, pD: mD, pA: mA, score: `${mScore}:${mScoreA}`, lean: modelLean },
+        pH, pD, pA, lean, leanName: betOf(lean), teamTxt: nameOf(lean), probOfLean,
+        lines, note, brief: briefParts.join('；'),
+    };
+}
+/** 「不看赔率 · 历史数据综合评」区块；rec 传入时会顺带对上①按赔率算的候选 */
+function renderHistoryVerdict(r, rec, compact) {
+    const h = assessHistory(r);
+    if (!h) return '';
+    const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
+    const pc = (x) => `${(x * 100).toFixed(1)}%`;
+    if (compact) {
+        return `<div class="mb-history mini">📊 不看赔率、按历史数据综合评：更看好 <strong>${h.teamTxt}</strong>（综合概率 ${pc(h.probOfLean)}：主胜 ${pc(h.pH)} / 平局 ${pc(h.pD)} / 客胜 ${pc(h.pA)}）。</div>`;
+    }
+    let html = `<div class="mb-history">`;
+    html += `<div class="mb-h-title">📊 ② 不看赔率 · 按历史数据综合评（两队近期成绩 + 过往交锋 + 模型）</div>`;
+    html += `<div class="mb-h-lean">综合倾向：更看好 <strong>${h.teamTxt}</strong>　综合概率 ${pc(h.probOfLean)}（主胜 ${pc(h.pH)} / 平局 ${pc(h.pD)} / 客胜 ${pc(h.pA)}）${h.note ? `<div class="mb-h-note">依据：${h.note}。</div>` : ''}</div>`;
+    html += `<div class="mb-h-why">${h.lines.map(t => `<div>· ${t}</div>`).join('')}<div>· 综合概率 = 历史模型概率为基础，用近 5 场场均积分和交锋胜负率做小幅修正（最多约 ±7 个百分点）。</div></div>`;
+    if (rec) {
+        const c = rec.cands.find(x => x.market === '胜平负' && x.bet === h.leanName);
+        if (c) {
+            const best = rec.finalPick;
+            const who = c.source === 'my' ? '你机构' : '拉取';
+            let tail;
+            if (best && c === best) tail = '和①里相对最不亏的一注是同一注';
+            else if (best) tail = `比①里相对最不亏的「${best.market} · ${best.bet} @ ${best.odds.toFixed(2)}」（期望 ${pct(best.ev)}）期望更低`;
+            else tail = '';
+            html += `<div class="mb-h-link">对到${who}的 <strong>${c.bet} @ ${c.odds.toFixed(2)}</strong>：期望回报 ${pct(c.ev)}${tail ? `，${tail}` : ''}。历史综合评只说明「哪边更可能赢」，不改变赔率贵不贵——按历史评下注同样是小注、别加注。</div>`;
+        }
+    }
+    html += `</div>`;
+    return html;
+}
 /** 结合「拉取的市场概率 + 我所在机构的赔率」：逐项算期望回报，给出下注建议 */
 function computeMyBookReco(r) {
     const my = r.myOdds || {};
@@ -1070,32 +1194,47 @@ function computeMyBookReco(r) {
 /** 大白话总结里的下注建议一句话 */
 function myBookSummaryText(r) {
     const rec = computeMyBookReco(r);
-    if (!rec) return null;
     const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
+    const pc = (x) => `${(x * 100).toFixed(1)}%`;
     const betTxt = (c) => `<strong>${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}</strong>（期望回报 ${pct(c.ev)}）`;
     const pickTxt = (c) => `<strong>${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}</strong>`;
+    const h = assessHistory(r);
+    const histLine = h
+        ? `更看好 <strong>${h.teamTxt}</strong>（综合概率 ${pc(h.probOfLean)}：主胜 ${pc(h.pH)} / 平局 ${pc(h.pD)} / 客胜 ${pc(h.pA)}${h.brief ? `；${h.brief}` : ''}）`
+        : '';
+    // 没抓到赔率也没填赔率：算不了期望回报 → 直接按历史数据综合评
+    if (!rec) {
+        if (!h) return null;
+        return `这场没抓到机构赔率、你也没填赔率，算不了期望回报；按历史数据综合评（两队近期成绩 + 过往交锋 + 模型），${histLine}。`;
+    }
     // 没填机构赔率：拿拉取赔率自己跟自己比，必然差一个抽水，不能说成"这场不划算"
     if (!rec.hasMyOdds) {
         const away = rec.cands.find(c => c.bet === '客胜') || rec.best;
         const p0 = rec.finalPick;
-        return `你没填所在机构的赔率，现在只是拿拉取赔率自己跟自己比（必然比公平赔率低一个抽水，期望 ${pct(rec.best.ev)}），看不出划不划算。填上你机构的实际赔率：某项赔率<strong>高于公平赔率</strong>才划算（比如这场客胜要高于 <strong>${away.fair.toFixed(2)}</strong>）。只按拉取赔率挑一注的话，期望最高的是 ${pickTxt(p0)}——那只是抽水，不代表划算。`;
+        return `你没填所在机构的赔率，现在只是拿拉取赔率自己跟自己比（必然比公平赔率低一个抽水，期望 ${pct(rec.best.ev)}），看不出划不划算。填上你机构的实际赔率：某项赔率<strong>高于公平赔率</strong>才划算（比如这场客胜要高于 <strong>${away.fair.toFixed(2)}</strong>）。只按拉取赔率挑一注的话，期望最高的是 ${pickTxt(p0)}——那只是抽水，不代表划算。${h ? `不看赔率、按历史数据综合评：${histLine}。` : ''}`;
     }
     const prefix = '结合你所在机构的赔率算';
     if (rec.positives.length) {
         const top = rec.positives.slice(0, 3).map(betTxt).join('、');
-        return `${prefix}，在你所在机构值得下注的是：${top}。`;
+        return `${prefix}，在你所在机构值得下注的是：${top}。${h ? `（不看赔率、按历史数据综合评：${histLine}）` : ''}`;
     }
-    // 全负也给出明确的最终建议：相对最不亏的一注
+    // 全负也给出明确的两层最终建议：① 按赔率算相对最不亏的一注；② 不看赔率、按历史数据综合评
     const b = rec.finalPick;
-    return `${prefix}，没有正期望的注。如果这场一定要下一注，<strong>最终建议</strong>：${pickTxt(b)}（公平概率 ${(b.prob * 100).toFixed(1)}%，门槛 ${b.fair.toFixed(2)}，还差 ${(b.fair - b.odds).toFixed(2)}）——期望回报 ${pct(b.ev)}，所有选项里相对最不亏的一注，建议<strong>小注</strong>。`;
+    return `${prefix}，没有正期望的注。① <strong>按赔率算</strong>（你机构赔率 vs 公平赔率）：如果这场一定要下一注，<strong>最终建议</strong>：${pickTxt(b)}（公平概率 ${(b.prob * 100).toFixed(1)}%，门槛 ${b.fair.toFixed(2)}，还差 ${(b.fair - b.odds).toFixed(2)}）——期望回报 ${pct(b.ev)}，所有选项里相对最不亏的一注，建议<strong>小注</strong>。② <strong>没有合适推荐，按历史数据综合评</strong>（两队近期成绩 + 过往交锋 + 模型）：${histLine}。`;
 }
 /** 独立卡片：在你所在机构怎么下注（逐项公平概率 / 公平赔率 / 机构赔率 / 期望回报） */
 function renderMyBookCard(r) {
     const rec = computeMyBookReco(r);
-    if (!rec) return '';
     const my = r.myOdds || {};
     const src = r.predictionSource || { type: 'model' };
     const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
+    // 没抓到赔率、也没填机构赔率 → 算不了期望回报：只给「按历史数据综合评」的最终推荐
+    if (!rec) {
+        return `<div class="card my-book-card"><div class="card-title">🎯 最终推荐（没有赔率 → 按历史数据综合评）</div>
+            <div class="mb-reco info">ℹ️ 这场既没抓到机构赔率、你也没填赔率，<b>算不了期望回报</b>（划不划算判断不了）。下面按过往比赛来评：<strong>两队的近期成绩、历史交锋记录、以及用赛季全部比赛算出来的模型概率</strong>。想看划不划算，填上你所在机构的赔率即可。</div>
+            ${renderHistoryVerdict(r, null)}
+            <div class="mb-foot">口径：没有赔率时不做 EV 比较，也不拿庄家赔率反推；近期成绩取两队最近 5 场联赛（胜 3 分 / 平 1 分），交锋取最近 5 次同联赛对阵（从主队视角）；综合概率以独立模型（Elo + 泊松）为基础，近况和交锋只做小幅修正。足球单场随机性大，仅供参考。</div></div>`;
+    }
     let html = `<div class="card my-book-card"><div class="card-title">🏦 在你所在机构怎么下注${rec.hasMyOdds ? '' : '（未填机构赔率：现在是拉取赔率自己跟自己比）'}</div>`;
     if (!rec.hasMyOdds) {
         const away = rec.cands.find(c => c.bet === '客胜');
@@ -1104,16 +1243,19 @@ function renderMyBookCard(r) {
         html += `<div class="mb-reco info">ℹ️ 你还没填所在机构的赔率。下面这些"不划算"是<b>拉取赔率自己跟自己比</b>的结果——必然比公平赔率低一个抽水（约 3~4%），跟哪场比赛无关。<strong>填上你机构的实际赔率</strong>后才会出现"值得下注"：判断标准是<strong>你机构赔率 &gt; 公平赔率</strong>（公平赔率 = 1 ÷ 公平概率）。${eg}</div>`;
         const p0 = rec.finalPick;
         html += `<div class="mb-more">🎯 只按拉取赔率挑一注的话，期望最高的是 <strong>${p0.market} · ${p0.bet} @ ${p0.odds.toFixed(2)}</strong>（期望 ${pct(p0.ev)}，就是抽水，不代表划算）；填上你机构赔率后这里会按你机构的赔率给最终建议。</div>`;
+        html += renderHistoryVerdict(r, null);
     } else if (rec.positives.length) {
         const top = rec.positives[0];
         html += `<div class="mb-reco go">✅ 推荐下注：<strong>${top.market} · ${top.bet} @ ${top.odds.toFixed(2)}</strong>　期望回报 <strong>${pct(top.ev)}</strong>（公平概率 ${(top.prob * 100).toFixed(1)}%，公平赔率 ${top.fair.toFixed(2)}，每 100 元期望赚 ${(top.ev * 100).toFixed(1)} 元）</div>`;
         if (rec.positives.length > 1) {
             html += `<div class="mb-more">另外还有：${rec.positives.slice(1, 4).map(c => `${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}（${pct(c.ev)}）`).join('、')}</div>`;
         }
+        html += renderHistoryVerdict(r, null, true);
     } else {
         const b = rec.finalPick;
         const gap = Math.max(0, b.fair - b.odds);
-        html += `<div class="mb-reco pick">🎯 <strong>最终建议</strong>：这场要下一注就选 <strong>${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}</strong>　公平概率 ${(b.prob * 100).toFixed(1)}% · 门槛 ${b.fair.toFixed(2)}（还差 ${gap.toFixed(2)}）· 期望回报 ${pct(b.ev)}。所有选项都低于门槛，它只是<strong>相对最不亏</strong>的一注，建议<strong>小注</strong>、别加注。</div>`;
+        html += `<div class="mb-reco pick">🎯 <strong>最终建议（两层结论）</strong><br>① <strong>按赔率算（你机构赔率 vs 公平赔率）</strong>：全部选项都低于门槛、没有正期望的注；这场要下一注就选 <strong>${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}</strong>　公平概率 ${(b.prob * 100).toFixed(1)}% · 门槛 ${b.fair.toFixed(2)}（还差 ${gap.toFixed(2)}）· 期望回报 ${pct(b.ev)}。它只是<strong>相对最不亏</strong>的一注，建议<strong>小注</strong>、别加注。</div>`;
+        html += renderHistoryVerdict(r, rec);
         const best12 = rec.cands.find(c => c.market === '胜平负' && c.source === 'my');
         if (b.market === '让球盘' && best12) {
             html += `<div class="mb-more">不想碰让球盘的话：胜平负里相对最好的是 ${best12.bet} @ ${best12.odds.toFixed(2)}（期望 ${pct(best12.ev)}）。</div>`;
