@@ -25,7 +25,13 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: 运行联赛数据更新
+      - name: 刷新 CSV 赔率并合并（五大联赛；强制重下当季 CSV）
+        run: python3 tools/merge_odds_csv.py --fetch
+
+      - name: 刷新葡超当季 CSV 并重建（收盘赔率/统计，不耗 Odds API 额度）
+        run: python3 tools/build_portugal.py --fetch-csv
+
+      - name: 运行联赛数据更新（五大联赛 + 葡超，Football-Data.org）
         env:
           FOOTBALL_API_KEY: ${{ secrets.FOOTBALL_API_KEY }}
         run: python3 backend/data/league_data_updater.py
@@ -48,12 +54,12 @@ jobs:
           git config user.name "联赛数据机器人"
           git config user.email "bot@football-analysis"
 
-          # 当前赛季 + 五大联赛已完赛场次（不写死赛季）
+          # 当前赛季 + 六联赛（五大联赛 + 葡超）已完赛场次（不写死赛季）
           INFO=$(python3 -c "import json,datetime,pathlib; t=datetime.date.today(); y=t.year; s=f'{y}-{str(y+1)[-2:]}' if t.month>=8 else f'{y-1}-{str(y)[-2:]}'; print(s, sum(1 for lid in (2021,2002,2014,2019,2015,2017) for m in json.loads(pathlib.Path(f'docs/data/matches_{lid}.json').read_text(encoding='utf-8')) if m['season']==s and m['status']=='FINISHED'))")
           SEASON=${INFO%% *}
           FINISHED=${INFO##* }
 
-          git add docs/data/ data/matches_*.json data/teams.json data/leagues.json
+          git add docs/data/ data/matches_*.json data/teams.json data/leagues.json data/raw_football_data/
           git commit -m "auto: 🏆 欧洲联赛数据更新（${SEASON} 已完赛 ${FINISHED} 场）"
 
           # 用 GITHUB_TOKEN 推送（https 方式）

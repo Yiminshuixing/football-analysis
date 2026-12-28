@@ -1,6 +1,6 @@
 # ⚽ 足彩分析系统
 
-基于 **市场赔率优先** + **射正泊松 / Elo 模型兜底** 的足球比赛预测系统。覆盖英超、德甲、西甲、意甲、法甲五大联赛 + 葡超（2020-21 起）。葡超（2017）数据由 `tools/build_portugal.py` 从 football-data.co.uk 的 P1 CSV 生成（已完赛 7 季 + The Odds API 带回的近期未赛赛程）。
+基于 **市场赔率优先** + **射正泊松 / Elo 模型兜底** 的足球比赛预测系统。覆盖英超、德甲、西甲、意甲、法甲五大联赛 + 葡超（2020-21 起）。葡超（2017）数据由 `tools/build_portugal.py` 从 football-data.co.uk 的 P1 CSV 生成（已完赛 7 季 + The Odds API 带回的近期未赛赛程）；GitHub Actions「自动更新联赛数据」每周二/五也会刷新五联赛 + 葡超当季 CSV 并用 Football-Data.org（葡超 code `PPL`）更新新赛季赛程/比分（葡超 FD 队名映射到内部 ID 8701-8727，未知队名自动分配 ID 记入 `docs/data/league_2017_team_map.json`）。
 
 ## 🌐 在线版本
 

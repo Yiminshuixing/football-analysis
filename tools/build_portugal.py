@@ -9,8 +9,9 @@
 
 用法：
   python3 tools/build_portugal.py            # 构建并写文件
-  python3 tools/build_portugal.py --check    # 只打印统计
-  python3 tools/build_portugal.py --fetch    # 重新下载 CSV + 拉一次 P1 赔率/赛程（耗 1 credit）
+  python3 tools/build_portugal.py --check      # 只打印统计
+  python3 tools/build_portugal.py --fetch      # 重新下载 CSV（强制刷新当季）+ 拉一次 P1 赔率/赛程（耗 1 credit）
+  python3 tools/build_portugal.py --fetch-csv  # 只强制刷新当季 CSV（不耗 API 额度，CI 每周自动跑用这个）
 """
 import argparse
 import collections
@@ -21,7 +22,7 @@ import math
 import re
 import unicodedata
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -200,17 +201,34 @@ def resolve_api_team(name: str):
     return None
 
 
-def fetch_csv():
+def _current_csv_code() -> str:
+    """当前赛季对应的 CSV 赛季码（如 2026-27 -> 2627），与 SEASONS 键一致"""
+    now = datetime.now(timezone.utc)
+    y = now.year if now.month >= 8 else now.year - 1
+    return f"{y % 100:02d}{(y + 1) % 100:02d}"
+
+
+def fetch_csv(force_current=True):
+    """下载 CSV 到 data/raw_football_data/；force_current=True 时强制重下当季文件（其他赛季已缓存则跳过）"""
     RAW_CSV.mkdir(parents=True, exist_ok=True)
+    cur = _current_csv_code()
     for sy in SEASONS:
         p = RAW_CSV / f"P1_{sy}.csv"
-        if p.exists() and p.stat().st_size > 500:
+        force = force_current and sy == cur
+        if p.exists() and not force and p.stat().st_size > 500:
             continue
         url = f"https://football-data.co.uk/mmz4281/{sy}/P1.csv"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=40) as r:
-            p.write_bytes(r.read())
-        print(f"  ⬇ {p.name}")
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                data = r.read()
+            if len(data) <= 500:
+                print(f"  ⚠️ {p.name} 返回内容异常（{len(data)} 字节），沿用缓存")
+                continue
+            p.write_bytes(data)
+            print(f"  ⬇ {p.name}（{len(data)//1024} KB）")
+        except Exception as e:  # 网络失败不中断，用已有缓存继续
+            print(f"  ⚠️ 下载 {p.name} 失败，沿用缓存: {e}")
 
 
 def fetch_odds_events():
@@ -342,11 +360,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="只打印统计不写文件")
     ap.add_argument("--fetch", action="store_true", help="重新下载 CSV 并拉一次 P1 赔率/赛程")
+    ap.add_argument("--fetch-csv", action="store_true", help="只强制刷新当季 CSV（不拉赔率，不耗 API 额度）")
     args = ap.parse_args()
 
     if args.fetch:
-        fetch_csv()
+        fetch_csv(force_current=True)
         fetch_odds_events()
+    elif args.fetch_csv:
+        fetch_csv(force_current=True)
 
     existing_rows = []
     p_docs = DOCS / f"matches_{LEAGUE_ID}.json"

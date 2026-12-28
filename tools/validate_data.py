@@ -7,11 +7,13 @@
 - 无重复对阵（season, home_team_id, away_team_id）
 - FINISHED 的比赛必须有比分、非 FINISHED 的不应有比分
 - teams.json 与比赛里出现的球队一一对应（无孤儿、无缺失）
-- 赔率字段若存在必须是合法数值（赔率 >1，盘口线为数值），且 2020-21 起已完赛比赛收盘赔率覆盖 ≥99%
+- 赔率字段若存在必须是合法数值（赔率 >1，盘口线为数值），且历史赛季（当前赛季之前）已完赛比赛收盘赔率覆盖 ≥99%
+  （当季刚由 Football-Data.org 更新完赛、CSV 尚未收录的场次允许暂时没有收盘赔率，只打印覆盖率不报错）
 """
 import collections
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +35,13 @@ LINE_FIELDS = ["ah_line", "ah_c_line"]
 # 未开赛比赛实时赔率（tools/fetch_upcoming_odds.py 写入）
 LIVE_ODDS_FIELDS = ["live_pin_h", "live_pin_d", "live_pin_a", "live_avg_h", "live_avg_d", "live_avg_a",
                     "live_ou_over", "live_ou_under"]
+
+
+def current_season_label():
+    """与 backend/data/league_data_updater.py 的 current_season() 同口径"""
+    now = datetime.now(timezone.utc)
+    y = now.year
+    return f"{y}-{str(y + 1)[-2:]}" if now.month >= 8 else f"{y - 1}-{str(y)[-2:]}"
 
 
 def expected(lid, season):
@@ -103,8 +112,11 @@ def main():
         upcoming = sum(1 for m in rows if m["status"] != "FINISHED")
         fin_rows = [m for m in rows if m["status"] == "FINISHED"]
         close_cov = sum(1 for m in fin_rows if m.get("odds_c_h") is not None)
-        if fin_rows and close_cov < len(fin_rows) * 0.99:
-            errors.append(f"{lid} 收盘赔率覆盖不足: {close_cov}/{len(fin_rows)}")
+        cur_season = current_season_label()
+        fin_hist = [m for m in fin_rows if m["season"] < cur_season]
+        close_hist = sum(1 for m in fin_hist if m.get("odds_c_h") is not None)
+        if fin_hist and close_hist < len(fin_hist) * 0.99:
+            errors.append(f"{lid} 历史赛季收盘赔率覆盖不足: {close_hist}/{len(fin_hist)}")
         if dup:
             errors.append(f"{lid} 有 {dup} 场重复对阵")
         for season, n in sorted(by_season.items()):
@@ -121,7 +133,7 @@ def main():
             fin = sum(1 for m in rows if m["season"] == season and m["status"] == "FINISHED")
             if season <= "2025-26" and fin != n:
                 errors.append(f"{lid} {season} 完赛 {fin}/{n}")
-        print(f"  {lid}: {len(rows)} 场 | 赛季 {sorted(by_season)} | 重复 {dup} | 收盘赔率覆盖 {close_cov}/{len(fin_rows)} | 未开赛实时赔率 {live_cov}/{upcoming}（Pinnacle {live_pin}）")
+        print(f"  {lid}: {len(rows)} 场 | 赛季 {sorted(by_season)} | 重复 {dup} | 收盘赔率覆盖 {close_cov}/{len(fin_rows)}（历史赛季 {close_hist}/{len(fin_hist)}） | 未开赛实时赔率 {live_cov}/{upcoming}（Pinnacle {live_pin}）")
 
     teams = json.loads((DATA / "teams.json").read_text(encoding="utf-8"))
     team_ids = {t["id"] for t in teams}

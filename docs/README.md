@@ -26,10 +26,18 @@
 - `team_names.json` — 中英文队名映射
 - `matches_{leagueId}.json` — 各联赛比赛数据
 
-### 更新步骤
+### 自动更新（GitHub Actions）
+
+`.github/workflows/update-league-data.yml` 每周二、周五 02:12 UTC 自动运行（也可手动触发），依次执行：
+1. `python3 tools/merge_odds_csv.py --fetch` — 刷新五大联赛 football-data.co.uk 当季 CSV 并合并赔率/统计
+2. `python3 tools/build_portugal.py --fetch-csv` — 刷新葡超当季 CSV 并重建 `matches_2017.json`（收盘赔率/统计，不耗 Odds API 额度）
+3. `FOOTBALL_API_KEY=... python3 backend/data/league_data_updater.py` — 从 Football-Data.org 拉新赛季赛程/比分（五大联赛 + 葡超 `PPL`），去重合并、重算 Elo（合并时保留旧记录上的赔率/统计字段；葡超 FD 队名按映射表转成内部 ID 8701-8727，未知队名自动分配新 ID 记入 `docs/data/league_2017_team_map.json`）
+4. `python3 tools/validate_data.py` — 校验，有变化才提交
+
+### 手动更新步骤
 
 ```bash
-# 1. 拉取新赛季数据并合并（去重、重算 Elo、自动写 docs/data 与 data/ 两份镜像）
+# 1. 拉取新赛季数据并合并（去重、重算 Elo、自动写 docs/data 与 data/ 两份镜像；含葡超 PPL）
 cd football-analysis
 FOOTBALL_API_KEY=xxx python3 backend/data/league_data_updater.py
 #   先干跑看变更：python3 backend/data/league_data_updater.py --dry-run
