@@ -1008,22 +1008,31 @@ function myBookSummaryText(r) {
     if (!rec) return null;
     const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
     const betTxt = (c) => `<strong>${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}</strong>（期望回报 ${pct(c.ev)}）`;
-    const prefix = rec.hasMyOdds ? '结合你所在机构的赔率算' : '你没填所在机构的赔率，默认按拉取的赔率算';
+    // 没填机构赔率：拿拉取赔率自己跟自己比，必然差一个抽水，不能说成"这场不划算"
+    if (!rec.hasMyOdds) {
+        const away = rec.cands.find(c => c.bet === '客胜') || rec.best;
+        return `你没填所在机构的赔率，现在只是拿拉取赔率自己跟自己比（必然比公平赔率低一个抽水，期望 ${pct(rec.best.ev)}），看不出划不划算。填上你机构的实际赔率：某项赔率<strong>高于公平赔率</strong>才划算（比如这场客胜要高于 <strong>${away.fair.toFixed(2)}</strong>）。`;
+    }
+    const prefix = '结合你所在机构的赔率算';
     if (rec.positives.length) {
         const top = rec.positives.slice(0, 3).map(betTxt).join('、');
         return `${prefix}，在你所在机构值得下注的是：${top}。`;
     }
     const b = rec.best;
-    const tail = rec.hasMyOdds ? '建议<strong>不下注</strong>。' : '建议不下注（填上你机构的赔率，才能看出你那边有没有划算的注）。';
-    return `${prefix}，没有正期望的注：最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}（期望回报 ${pct(b.ev)}），${tail}`;
+    return `${prefix}，没有正期望的注：最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}（期望回报 ${pct(b.ev)}），建议<strong>不下注</strong>。`;
 }
 /** 独立卡片：在你所在机构怎么下注（逐项公平概率 / 公平赔率 / 机构赔率 / 期望回报） */
 function renderMyBookCard(r) {
     const rec = computeMyBookReco(r);
     if (!rec) return '';
     const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
-    let html = `<div class="card my-book-card"><div class="card-title">🏦 在你所在机构怎么下注${rec.hasMyOdds ? '' : '（未填机构赔率，默认按拉取赔率算）'}</div>`;
-    if (rec.positives.length) {
+    let html = `<div class="card my-book-card"><div class="card-title">🏦 在你所在机构怎么下注${rec.hasMyOdds ? '' : '（未填机构赔率：现在是拉取赔率自己跟自己比）'}</div>`;
+    if (!rec.hasMyOdds) {
+        const away = rec.cands.find(c => c.bet === '客胜');
+        const home = rec.cands.find(c => c.bet === '主胜');
+        const eg = away ? `比如这场：客胜要高于 <strong>${away.fair.toFixed(2)}</strong>${home ? `、主胜要高于 <strong>${home.fair.toFixed(2)}</strong>` : ''}。` : '';
+        html += `<div class="mb-reco info">ℹ️ 你还没填所在机构的赔率。下面这些"不划算"是<b>拉取赔率自己跟自己比</b>的结果——必然比公平赔率低一个抽水（约 3~4%），跟哪场比赛无关。<strong>填上你机构的实际赔率</strong>后才会出现"值得下注"：判断标准是<strong>你机构赔率 &gt; 公平赔率</strong>（公平赔率 = 1 ÷ 公平概率）。${eg}</div>`;
+    } else if (rec.positives.length) {
         const top = rec.positives[0];
         html += `<div class="mb-reco go">✅ 推荐下注：<strong>${top.market} · ${top.bet} @ ${top.odds.toFixed(2)}</strong>　期望回报 <strong>${pct(top.ev)}</strong>（公平概率 ${(top.prob * 100).toFixed(1)}%，公平赔率 ${top.fair.toFixed(2)}，每 100 元期望赚 ${(top.ev * 100).toFixed(1)} 元）</div>`;
         if (rec.positives.length > 1) {
@@ -1036,14 +1045,16 @@ function renderMyBookCard(r) {
     html += `<div class="mb-table">`;
     for (const c of rec.cands) {
         const pos = c.ev > 0;
+        const evTxt = !rec.hasMyOdds ? `抽水 ${pct(c.ev)}` : `期望 ${pct(c.ev)}`;
+        const tag = !rec.hasMyOdds ? `<span class="mb-tag na">填机构赔率</span>` : `<span class="mb-tag ${pos ? 'go' : 'no'}">${pos ? '值得下注' : '不划算'}</span>`;
         html += `<div class="mb-row${pos ? ' pos' : ''}">
             <span class="mb-mk">${c.market}</span>
             <span class="mb-bet">${c.bet}</span>
             <span class="mb-prob">公平概率 ${(c.prob * 100).toFixed(1)}%${c.push > 0.005 ? ` · 走盘 ${(c.push * 100).toFixed(1)}%` : ''}${c.modelProbs ? '（模型推算）' : ''}</span>
             <span class="mb-fair">公平赔率 ${c.fair.toFixed(2)}</span>
             <span class="mb-odds">${c.source === 'my' ? '你机构' : '拉取'} <strong>${c.odds.toFixed(2)}</strong></span>
-            <span class="mb-ev ${pos ? 'pos' : 'neg'}">期望 ${pct(c.ev)}</span>
-            <span class="mb-tag ${pos ? 'go' : 'no'}">${pos ? '值得下注' : '不划算'}</span>
+            <span class="mb-ev ${pos ? 'pos' : 'neg'}">${evTxt}</span>
+            ${tag}
         </div>`;
     }
     html += `</div><div class="mb-foot">口径：概率用拉取的市场赔率去水结果（比零售机构更准，所以不拿你机构的赔率反推概率），你机构的赔率只用来算期望回报；期望回报 = 概率 × 赔率 − 1；让球盘可在上方自选让球数（+3~-3），选拉取盘口线时用市场去水概率，换线时用拟合的比分分布推算该线赢盘概率；整数盘可能有走盘（退款），走盘概率单列，期望回报已扣除走盘；没填机构赔率时默认用拉取赔率本身计算。你所在机构只有胜平负和让球盘，所以这里只列这两类；大小球盘口仍参与比分反解。</div></div>`;

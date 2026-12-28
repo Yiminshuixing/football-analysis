@@ -241,6 +241,7 @@ body {
 .mb-reco { font-size: 0.92rem; line-height: 1.65; padding: 10px 12px; border-radius: var(--radius-sm); margin-bottom: 10px; }
 .mb-reco.go { background: rgba(52,168,83,0.10); border: 1px solid rgba(52,168,83,0.4); color: #137333; }
 .mb-reco.no { background: rgba(95,99,104,0.08); border: 1px solid var(--border); color: var(--text); }
+.mb-reco.info { background: rgba(26,115,232,0.07); border: 1px solid rgba(26,115,232,0.35); color: var(--text); }
 .mb-reco strong { font-size: 0.98rem; }
 .mb-more { font-size: 0.82rem; color: var(--text-secondary); margin: -4px 0 10px 2px; }
 .mb-table { display: flex; flex-direction: column; gap: 4px; }
@@ -256,4 +257,5 @@ body {
 .mb-tag { font-size: 0.72rem; padding: 1px 6px; border-radius: 10px; white-space: nowrap; }
 .mb-tag.go { background: #137333; color: #fff; }
 .mb-tag.no { background: rgba(95,99,104,0.15); color: var(--text-secondary); }
+.mb-tag.na { background: rgba(26,115,232,0.12); color: #1a73e8; }
 .mb-foot { font-size: 0.74rem; color: var(--text-secondary); line-height: 1.55; margin-top: 8px; }
