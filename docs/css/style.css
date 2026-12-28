@@ -187,6 +187,29 @@ body {
 .of-time { color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .of-odds { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .of-src { color: var(--text-secondary); font-size: 0.75rem; white-space: nowrap; }
+.of-extra { flex: 1 0 100%; font-size: 0.75rem; color: var(--text-secondary); line-height: 1.55; white-space: normal; }
+.of-extra:empty { display: none; }
+.odds-fetched-item.has-detail { align-items: flex-start; }
+
+/* 结果卡：实时盘口补充（大小球 / 亚盘 / 正确比分） */
+.live-detail-card { border-left: 3px solid var(--primary); }
+.ld-upd { font-size: 0.75rem; color: var(--text-secondary); margin: -8px 0 8px; }
+.ld-block { padding: 9px 0; border-top: 1px dashed var(--border); }
+.ld-block:first-of-type { border-top: none; padding-top: 2px; }
+.ld-title { font-size: 0.88rem; font-weight: 600; margin-bottom: 6px; }
+.ld-src { font-weight: 400; font-size: 0.75rem; color: var(--text-secondary); margin-left: 6px; }
+.ld-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ld-cell { background: var(--bg); border-radius: var(--radius-sm); padding: 8px 10px; text-align: center; }
+.ld-label { font-size: 0.78rem; color: var(--text-secondary); }
+.ld-odds { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ld-prob { font-size: 0.75rem; color: var(--text-secondary); }
+.ld-note { font-size: 0.75rem; color: var(--text-secondary); margin-top: 5px; line-height: 1.5; }
+.cs-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.cs-cell { background: var(--bg); border-radius: var(--radius-sm); padding: 6px 4px; text-align: center; }
+.cs-score { font-weight: 700; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.cs-market { font-size: 0.7rem; color: var(--text-secondary); line-height: 1.35; }
+.cs-odds { opacity: 0.8; }
+.cs-model { font-size: 0.7rem; color: var(--primary); line-height: 1.35; }
 
 /* Loading */
 .loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 40px 16px; color: var(--text-secondary); font-size: 0.9rem; }

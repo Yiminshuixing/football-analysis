@@ -19,6 +19,8 @@ const ODDS_API = {
     },
     KEY_STORAGE: 'odds_api_key',        // 已废弃：key 改读 docs/data/odds_config.json，浏览器不再保存
     CONFIG_FILE: 'odds_config.json',
+    DETAIL_MARKETS: 'totals,spreads,correct_score',  // 单场接口：大小球 / 亚盘 / 正确比分（每市场 1 credit）
+    DETAIL_TTL: 5 * 60 * 1000,          // 同一场 5 分钟内不重复拉取
     MATCH_WINDOW: 36 * 3600 * 1000,     // 同一对阵开赛时间容差（处理改期）
     STOP_WORDS: new Set(['fc', 'afc', 'cf', 'sc', 'ac', 'as', 'ud', 'cd', 'ca', 'rc', 'sv', 'vfb', 'vfl', 'tsg', 'fsv',
         'ssc', 'ss', 'acf', 'ogc', 'aj', 'es', 'us', 'bc', 'rcd', 'club', 'de', 'futbol', 'balompie',
@@ -159,6 +161,7 @@ function extractLiveOdds(ev) {
         live_avg_h: avg(0), live_avg_d: avg(1), live_avg_a: avg(2),
         live_books: h2h.length,
         live_updated: lastUpd || new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+        live_event_id: ev.id || null,   // 仅内存：点选该场时用单场接口拉大小球/亚盘/比分
     };
     if (pin) {
         rec.live_pin_h = Math.round(pin[0] * 1000) / 1000;
@@ -211,7 +214,7 @@ function renderFetchedOdds(items, skipped) {
     items.sort((a, b) => (parseUtcMs(a.match.utc_date) || 0) - (parseUtcMs(b.match.utc_date) || 0));
     const title = document.createElement('div');
     title.className = 'odds-fetched-title';
-    title.textContent = `本次抓到的比赛（${items.length} 场${skipped ? `，另有 ${skipped} 场未匹配` : ''}）· 点击任意一场自动填入主客队`;
+    title.textContent = `本次抓到的比赛（${items.length} 场${skipped ? `，另有 ${skipped} 场未匹配` : ''}）· 点击任意一场自动填入主客队，并拉取该场大小球/亚盘/比分`;
     box.appendChild(title);
     for (const { match: m, rec } of items) {
         const usePin = rec.live_pin_h != null;
@@ -221,6 +224,9 @@ function renderFetchedOdds(items, skipped) {
         if (![h, d, a].every(x => typeof x === 'number' && isFinite(x))) continue;
         const row = document.createElement('div');
         row.className = 'odds-fetched-item';
+        const extra = document.createElement('span');
+        extra.className = 'of-extra';
+        row.__extra = extra;
         row.onclick = () => pickTeamsFromList(m, rec, row);
         const teams = document.createElement('span');
         teams.className = 'of-teams';
@@ -235,10 +241,167 @@ function renderFetchedOdds(items, skipped) {
         src.className = 'of-src';
         const books = rec.live_books ? ` · ${rec.live_books}家` : '';
         src.textContent = usePin ? `Pinnacle${books}` : `平均${books}`;
-        row.append(teams, time, odds, src);
+        row.append(teams, time, odds, src, extra);
         box.appendChild(row);
     }
     box.style.display = 'block';
+}
+// ====== 单场明细：大小球 / 亚盘 / 正确比分（单场接口，3 credits/场） ======
+function round3(x) { return Math.round(x * 1000) / 1000; }
+function round4(x) { return Math.round(x * 10000) / 10000; }
+function meanOf(arr) { return arr.reduce((s, x) => s + x, 0) / arr.length; }
+/** 从单场接口返回提取：大小球（庄家数最多的盘口线）、亚盘（主队让球线）、正确比分（跨庄去水平均） */
+function extractMatchDetails(ev) {
+    const totalsByLine = {};   // line -> { over:[], under:[], pin:[o,u] }
+    const ahByLine = {};       // 主队让球线 -> { home:[], away:[], pin:[h,a] }
+    const csBooks = [];        // 每个庄家内部先归一化（去水）后的比分概率表
+    let csBooksRaw = [];       // 对应赔率，用于算平均赔率
+    let lastUpd = null;
+    const homeApi = ev.home_team, awayApi = ev.away_team;
+    for (const b of ev.bookmakers || []) {
+        for (const mk of b.markets || []) {
+            const lu = mk.last_update || b.last_update;
+            if (lu && (!lastUpd || lu > lastUpd)) lastUpd = lu;
+            if (mk.key === 'totals') {
+                const over = (mk.outcomes || []).find(o => o.name === 'Over');
+                const under = (mk.outcomes || []).find(o => o.name === 'Under');
+                if (over && under && over.price > 1 && under.price > 1 && over.point != null && over.point === under.point) {
+                    const rec = totalsByLine[over.point] || (totalsByLine[over.point] = { over: [], under: [], pin: null });
+                    rec.over.push(over.price); rec.under.push(under.price);
+                    if (b.key === 'pinnacle') rec.pin = [over.price, under.price];
+                }
+            } else if (mk.key === 'spreads') {
+                const h = (mk.outcomes || []).find(o => o.name === homeApi);
+                const a = (mk.outcomes || []).find(o => o.name === awayApi);
+                if (h && a && h.price > 1 && a.price > 1 && h.point != null) {
+                    const rec = ahByLine[h.point] || (ahByLine[h.point] = { home: [], away: [], pin: null });
+                    rec.home.push(h.price); rec.away.push(a.price);
+                    if (b.key === 'pinnacle') rec.pin = [h.price, a.price];
+                }
+            } else if (mk.key === 'correct_score') {
+                const raw = {}; let sum = 0;
+                for (const o of mk.outcomes || []) {
+                    const m = /^(.*):(\d+)\|(.*):(\d+)$/.exec(o.name || '');
+                    if (!m || !(o.price > 1)) continue;
+                    const firstIsHome = m[1] === homeApi;
+                    const hs = parseInt(m[2], 10), as = parseInt(m[4], 10);
+                    const hh = firstIsHome ? hs : as, aa = firstIsHome ? as : hs;
+                    if (hh > 10 || aa > 10) continue;
+                    raw[`${hh}:${aa}`] = o.price;
+                    sum += 1 / o.price;
+                }
+                if (sum > 0) {
+                    const probs = {};
+                    for (const k of Object.keys(raw)) probs[k] = (1 / raw[k]) / sum;
+                    csBooks.push(probs); csBooksRaw.push(raw);
+                }
+            }
+        }
+    }
+    const out = {};
+    // 大小球：主流盘口线（庄家数最多，平手时取较小线）；同线有 Pinnacle 优先 Pinnacle，否则跨庄平均
+    const tLines = Object.keys(totalsByLine).map(Number).filter(Number.isFinite);
+    if (tLines.length) {
+        const line = tLines.sort((x, y) => (totalsByLine[y].over.length - totalsByLine[x].over.length) || (x - y))[0];
+        const rec = totalsByLine[line];
+        const usePin = rec.pin != null;
+        out.live_ou_line = line;
+        out.live_ou_over = round3(usePin ? rec.pin[0] : meanOf(rec.over));
+        out.live_ou_under = round3(usePin ? rec.pin[1] : meanOf(rec.under));
+        out.live_ou_books = rec.over.length;
+        out.live_ou_src = usePin ? 'pinnacle' : 'avg';
+    }
+    // 亚盘：主流主队让球线（如 0 / -0.5 / +0.5）
+    const aLines = Object.keys(ahByLine).map(Number).filter(Number.isFinite);
+    if (aLines.length) {
+        const line = aLines.sort((x, y) => (ahByLine[y].home.length - ahByLine[x].home.length) || (x - y))[0];
+        const rec = ahByLine[line];
+        const usePin = rec.pin != null;
+        out.live_ah_line = line;
+        out.live_ah_home = round3(usePin ? rec.pin[0] : meanOf(rec.home));
+        out.live_ah_away = round3(usePin ? rec.pin[1] : meanOf(rec.away));
+        out.live_ah_books = rec.home.length;
+        out.live_ah_src = usePin ? 'pinnacle' : 'avg';
+    }
+    // 正确比分：每庄家去水后跨庄平均概率，保留前 12 个比分，并给出平均赔率
+    if (csBooks.length) {
+        const keys = new Set();
+        for (const p of csBooks) for (const k of Object.keys(p)) keys.add(k);
+        const list = [];
+        for (const k of keys) {
+            let s = 0, n = 0, so = 0, no = 0;
+            for (let i = 0; i < csBooks.length; i++) {
+                if (csBooks[i][k] != null) {
+                    s += csBooks[i][k]; n++;
+                    if (csBooksRaw[i][k] > 1) { so += csBooksRaw[i][k]; no++; }
+                }
+            }
+            const [h, a] = k.split(':').map(Number);
+            list.push({ h, a, p: round4(s / csBooks.length), books: n, odds: no ? round3(so / no) : null });
+        }
+        list.sort((x, y) => y.p - x.p);
+        out.live_cs = list.slice(0, 12);
+        out.live_cs_books = csBooks.length;
+    }
+    out.live_detail_updated = lastUpd || new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    return out;
+}
+function fmtHandicap(line) {
+    if (line == null) return '';
+    return line > 0 ? `+${line}` : String(line);
+}
+/** 列表行/结果卡共用的明细文字 */
+function formatDetailLine(m) {
+    const parts = [];
+    if (m.live_ou_line != null) {
+        parts.push(`大小球 ${m.live_ou_line}：大 ${m.live_ou_over.toFixed(2)} / 小 ${m.live_ou_under.toFixed(2)}（${m.live_ou_books}家${m.live_ou_src === 'pinnacle' ? '·Pinnacle' : '·平均'}）`);
+    }
+    if (m.live_ah_line != null) {
+        parts.push(`亚盘 主${fmtHandicap(m.live_ah_line)}：${m.live_ah_home.toFixed(2)} / ${m.live_ah_away.toFixed(2)}（${m.live_ah_books}家${m.live_ah_src === 'pinnacle' ? '·Pinnacle' : '·平均'}）`);
+    }
+    if (m.live_cs && m.live_cs.length) {
+        const top = m.live_cs.slice(0, 4).map(s => `${s.h}:${s.a} ${(s.p * 100).toFixed(1)}%`).join(' · ');
+        parts.push(`比分 ${top}（${m.live_cs_books}家）`);
+    }
+    return parts.join(' ｜ ') || '该场暂无大小球/亚盘/比分盘口';
+}
+/** 点选列表某场后：用单场接口拉该场的大小球 / 亚盘 / 正确比分（3 credits） */
+async function fetchMatchDetails(m, rec, row) {
+    const extra = row && (row.__extra || (row.querySelector ? row.querySelector('.of-extra') : null));
+    const meta = ODDS_API.LEAGUES[state.currentLeagueId];
+    const eventId = rec && rec.live_event_id;
+    if (!meta || !eventId) {
+        if (extra) extra.textContent = '⚠️ 缺少赛事 ID（请重新点上方按钮抓取本联赛赔率）';
+        return;
+    }
+    const key = await getOddsApiKey();
+    if (!key) { if (extra) extra.textContent = '⚠️ 未配置 API key'; return; }
+    // 5 分钟内同一场已拉过：直接复用，不重复消耗额度
+    if (m.live_cs && m.live_detail_ts && Date.now() - m.live_detail_ts < ODDS_API.DETAIL_TTL) {
+        if (extra) extra.textContent = formatDetailLine(m);
+        return;
+    }
+    if (extra) extra.textContent = '⏳ 正在拉取大小球 / 亚盘 / 比分（3 credits）...';
+    try {
+        const url = `${ODDS_API.BASE}/${meta.sport}/events/${encodeURIComponent(eventId)}/odds?apiKey=${encodeURIComponent(key)}&regions=eu&markets=${ODDS_API.DETAIL_MARKETS}&oddsFormat=decimal`;
+        const resp = await fetch(url);
+        if (resp.status === 401 || resp.status === 403) throw new Error(`API key 无效或已失效（HTTP ${resp.status}）`);
+        if (resp.status === 429) throw new Error('本月免费额度已用完（HTTP 429）');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const ev = await resp.json();
+        const remaining = resp.headers && typeof resp.headers.get === 'function' ? resp.headers.get('x-requests-remaining') : null;
+        const det = extractMatchDetails(ev || {});
+        det.live_detail_ts = Date.now();
+        Object.assign(m, det);
+        if (rec) Object.assign(rec, det);
+        if (extra) extra.textContent = formatDetailLine(m);
+        if (row && row.classList) row.classList.add('has-detail');
+        const rest = (remaining != null && remaining !== '') ? ` · 本月剩余额度 ${remaining}` : '';
+        setOddsStatus(`✅ 已拉取 ${teamShort(m.home_team_id)} vs ${teamShort(m.away_team_id)} 的大小球/亚盘/比分${rest}`, 'ok');
+    } catch (e) {
+        console.error(e);
+        if (extra) extra.textContent = '❌ 拉取失败: ' + (e && e.message ? e.message : e);
+    }
 }
 /** 点击抓赔率列表里的一场：自动填入下方主队/客队与主平客赔率并启用预测按钮 */
 function pickTeamsFromList(m, rec, row) {
@@ -280,6 +443,8 @@ function pickTeamsFromList(m, rec, row) {
     }
     const ia = document.getElementById('inputArea');
     if (ia && ia.scrollIntoView) ia.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    // 点选后立刻拉取该场的大小球 / 亚盘 / 正确比分（单场接口，3 credits）
+    if (rec) fetchMatchDetails(m, rec, row);
 }
 /** 按钮：抓取当前联赛未开赛比赛的实时赔率（1 credit/次），写入当前页面内存（不存浏览器） */
 async function fetchLiveOdds() {
@@ -539,12 +704,14 @@ async function doPredict() {
         const h2h = getH2H(state.currentMatches, state.homeTeam.id, state.awayTeam.id, 5);
 
         hideLoading();
+        const hasLiveDetail = fixture && (fixture.live_cs || fixture.live_ou_line != null || fixture.live_ah_line != null);
         renderResult({
             ...r,
             hName: teamDisplay(state.homeTeam.id), aName: teamDisplay(state.awayTeam.id),
             hShort: teamShort(state.homeTeam.id), aShort: teamShort(state.awayTeam.id),
             homeRecent, awayRecent, h2h, odds: userOdds,
             avg: Math.round((r.baseline.homeGoals + r.baseline.awayGoals) * 100) / 100,
+            liveDetail: hasLiveDetail ? fixture : null,
         });
     } catch (e) { hideLoading(); showError('预测失败: ' + e.message); console.error(e); }
 }
@@ -574,6 +741,90 @@ function getH2H(matches, a, b, limit) {
 }
 
 // ====== 结果渲染 ======
+function poissonPmfLocal(k, lambda) {
+    let p = Math.exp(-lambda);
+    for (let i = 1; i <= k; i++) p = p * lambda / i;
+    return p;
+}
+/** 结果卡里的「实时盘口补充」：大小球 / 亚盘 / 正确比分（来自点选比赛后的单场接口拉取） */
+function renderLiveDetailCard(r) {
+    const d = r.liveDetail;
+    const upd = d.live_detail_updated ? String(d.live_detail_updated).slice(5, 16).replace('T', ' ') + ' UTC' : '';
+    let html = `<div class="card live-detail-card"><div class="card-title">📡 实时盘口补充（大小球 / 亚盘 / 正确比分）</div>`;
+    if (upd) html += `<div class="ld-upd">单场接口拉取 · 更新于 ${upd}</div>`;
+
+    // 大小球
+    if (d.live_ou_line != null) {
+        const o = d.live_ou_over, u = d.live_ou_under, line = d.live_ou_line;
+        const io = 1 / o, iu = 1 / u;
+        const pOver = io / (io + iu), pUnder = iu / (io + iu);
+        const lam = (r.poissonResult && r.poissonResult.homeXg != null && r.poissonResult.awayXg != null)
+            ? r.poissonResult.homeXg + r.poissonResult.awayXg : null;
+        // 只有 x.5 整数半线才没有走盘，才和模型概率直接对比
+        const isHalfLine = Math.abs((Math.abs(line) % 1) - 0.5) < 1e-9;
+        let cmp = '';
+        if (lam != null && isHalfLine && line > 0) {
+            const k = Math.floor(line);   // 大 line = 总进球 >= k+1 = 1 - P(<= k)
+            let pLe = 0;
+            for (let i = 0; i <= k; i++) pLe += poissonPmfLocal(i, lam);
+            const modelOver = 1 - pLe;
+            cmp = `<div class="ld-note">按最终 λ总=${lam.toFixed(2)} 推算：模型大 ${line} ${(modelOver * 100).toFixed(1)}% vs 市场 ${(pOver * 100).toFixed(1)}%</div>`;
+        }
+        html += `<div class="ld-block">
+            <div class="ld-title">⚽ 大小球 ${line} <span class="ld-src">${d.live_ou_books}家${d.live_ou_src === 'pinnacle' ? ' · Pinnacle' : ' · 平均'}</span></div>
+            <div class="ld-grid">
+                <div class="ld-cell"><div class="ld-label">大 ${line}</div><div class="ld-odds">${o.toFixed(2)}</div><div class="ld-prob">去水隐含 ${(pOver * 100).toFixed(1)}%</div></div>
+                <div class="ld-cell"><div class="ld-label">小 ${line}</div><div class="ld-odds">${u.toFixed(2)}</div><div class="ld-prob">去水隐含 ${(pUnder * 100).toFixed(1)}%</div></div>
+            </div>${cmp}
+        </div>`;
+    }
+
+    // 亚盘（让球）
+    if (d.live_ah_line != null) {
+        const h = d.live_ah_home, a = d.live_ah_away;
+        const ih = 1 / h, ia = 1 / a;
+        const pH = ih / (ih + ia), pA = ia / (ih + ia);
+        const lineTxt = fmtHandicap(d.live_ah_line);
+        const quarter = Math.abs((Math.abs(d.live_ah_line) % 0.5) - 0.25) < 1e-9;
+        html += `<div class="ld-block">
+            <div class="ld-title">📐 亚盘 主 ${lineTxt} <span class="ld-src">${d.live_ah_books}家${d.live_ah_src === 'pinnacle' ? ' · Pinnacle' : ' · 平均'}</span></div>
+            <div class="ld-grid">
+                <div class="ld-cell"><div class="ld-label">主 ${lineTxt}</div><div class="ld-odds">${h.toFixed(2)}</div><div class="ld-prob">去水隐含 ${(pH * 100).toFixed(1)}%</div></div>
+                <div class="ld-cell"><div class="ld-label">客 ${fmtHandicap(-d.live_ah_line)}</div><div class="ld-odds">${a.toFixed(2)}</div><div class="ld-prob">去水隐含 ${(pA * 100).toFixed(1)}%</div></div>
+            </div>
+            ${quarter ? '<div class="ld-note">四分之一盘（可能赢半/输半），隐含概率为近似值</div>' : ''}
+            ${d.live_ah_line === 0 ? '<div class="ld-note">平手盘（0）：打平退款</div>' : ''}
+        </div>`;
+    }
+
+    // 正确比分
+    if (d.live_cs && d.live_cs.length) {
+        const modelMap = {};
+        for (const s of (r.poissonResult && r.poissonResult.scoreProbabilities) || []) modelMap[`${s.home}:${s.away}`] = s.probability;
+        html += `<div class="ld-block">
+            <div class="ld-title">🎯 正确比分 <span class="ld-src">${d.live_cs_books}家去水平均 · 前 ${Math.min(8, d.live_cs.length)} 个</span></div>
+            <div class="cs-grid">`;
+        for (const s of d.live_cs.slice(0, 8)) {
+            const key = `${s.h}:${s.a}`;
+            const mp = modelMap[key];
+            html += `<div class="cs-cell">
+                <div class="cs-score">${s.h}:${s.a}</div>
+                <div class="cs-market">市场 ${(s.p * 100).toFixed(1)}%${s.odds ? ` <span class="cs-odds">@${s.odds.toFixed(2)}</span>` : ''}</div>
+                ${mp != null ? `<div class="cs-model">模型 ${(mp * 100).toFixed(1)}%</div>` : ''}
+            </div>`;
+        }
+        html += `</div>`;
+        if (r.poissonResult && r.poissonResult.predictedHomeScore != null) {
+            const topScore = `${r.poissonResult.predictedHomeScore}:${r.poissonResult.predictedAwayScore}`;
+            const hit = d.live_cs.find(s => `${s.h}:${s.a}` === topScore);
+            if (hit) html += `<div class="ld-note">模型首选比分 ${topScore}：市场概率 ${(hit.p * 100).toFixed(1)}%（约 1/${(1 / hit.p).toFixed(1)}）</div>`;
+            else html += `<div class="ld-note">模型首选比分 ${topScore} 不在市场前 ${d.live_cs.length} 个比分中</div>`;
+        }
+        html += `</div>`;
+    }
+    html += `</div>`;
+    return html;
+}
 function renderResult(r) {
     const c = document.getElementById('result');
     c.style.display = 'block';
@@ -625,6 +876,9 @@ function renderResult(r) {
         }
         html += `</div></div>`;
     }
+
+    // 实时盘口补充（点选比赛后拉取的大小球 / 亚盘 / 正确比分）
+    if (r.liveDetail) html += renderLiveDetailCard(r);
 
     // 近期成绩
     html += `<div class="card"><div class="card-title">📋 近期成绩（模型计算依据）</div>
