@@ -16,6 +16,7 @@ const ODDS_API = {
         2014: { sport: 'soccer_spain_la_liga', code: 'SP1' },
         2019: { sport: 'soccer_italy_serie_a', code: 'I1' },
         2015: { sport: 'soccer_france_ligue_one', code: 'F1' },
+        2017: { sport: 'soccer_portugal_primeira_liga', code: 'P1' },
     },
     KEY_STORAGE: 'odds_api_key',        // 已废弃：key 改读 docs/data/odds_config.json，浏览器不再保存
     CONFIG_FILE: 'odds_config.json',
@@ -34,6 +35,7 @@ const LEAGUE_META = {
     2014: { code: 'PD', name: '西班牙超级联赛', abbr: '西甲' },
     2019: { code: 'SA', name: '意大利超级联赛', abbr: '意甲' },
     2015: { code: 'FL1', name: '法国超级联赛', abbr: '法甲' },
+    2017: { code: 'P1', name: '葡萄牙超级联赛', abbr: '葡超' },
 };
 
 // ====== 状态 ======

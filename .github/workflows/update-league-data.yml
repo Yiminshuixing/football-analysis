@@ -49,7 +49,7 @@ jobs:
           git config user.email "bot@football-analysis"
 
           # 当前赛季 + 五大联赛已完赛场次（不写死赛季）
-          INFO=$(python3 -c "import json,datetime,pathlib; t=datetime.date.today(); y=t.year; s=f'{y}-{str(y+1)[-2:]}' if t.month>=8 else f'{y-1}-{str(y)[-2:]}'; print(s, sum(1 for lid in (2021,2002,2014,2019,2015) for m in json.loads(pathlib.Path(f'docs/data/matches_{lid}.json').read_text(encoding='utf-8')) if m['season']==s and m['status']=='FINISHED'))")
+          INFO=$(python3 -c "import json,datetime,pathlib; t=datetime.date.today(); y=t.year; s=f'{y}-{str(y+1)[-2:]}' if t.month>=8 else f'{y-1}-{str(y)[-2:]}'; print(s, sum(1 for lid in (2021,2002,2014,2019,2015,2017) for m in json.loads(pathlib.Path(f'docs/data/matches_{lid}.json').read_text(encoding='utf-8')) if m['season']==s and m['status']=='FINISHED'))")
           SEASON=${INFO%% *}
           FINISHED=${INFO##* }
 

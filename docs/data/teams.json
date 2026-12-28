@@ -430,6 +430,141 @@
   "elo": 1290.0
  },
  {
+  "id": 8715,
+  "n": "FC Porto",
+  "elo": 1899.4
+ },
+ {
+  "id": 8725,
+  "n": "SL Benfica",
+  "elo": 1895.5
+ },
+ {
+  "id": 8726,
+  "n": "Sporting CP",
+  "elo": 1851.0
+ },
+ {
+  "id": 8723,
+  "n": "SC Braga",
+  "elo": 1632.6
+ },
+ {
+  "id": 8713,
+  "n": "FC Famalicão",
+  "elo": 1570.5
+ },
+ {
+  "id": 8707,
+  "n": "CD Santa Clara",
+  "elo": 1547.2
+ },
+ {
+  "id": 8719,
+  "n": "Gil Vicente FC",
+  "elo": 1539.0
+ },
+ {
+  "id": 8712,
+  "n": "FC Arouca",
+  "elo": 1534.6
+ },
+ {
+  "id": 8711,
+  "n": "FC Alverca",
+  "elo": 1484.4
+ },
+ {
+  "id": 8701,
+  "n": "Académico de Viseu FC",
+  "elo": 1483.1
+ },
+ {
+  "id": 8727,
+  "n": "Vitória SC",
+  "elo": 1473.5
+ },
+ {
+  "id": 8720,
+  "n": "Moreirense FC",
+  "elo": 1455.1
+ },
+ {
+  "id": 8706,
+  "n": "CD Nacional",
+  "elo": 1426.0
+ },
+ {
+  "id": 8722,
+  "n": "Rio Ave FC",
+  "elo": 1406.6
+ },
+ {
+  "id": 8705,
+  "n": "Casa Pia AC",
+  "elo": 1405.9
+ },
+ {
+  "id": 8710,
+  "n": "Estrela da Amadora",
+  "elo": 1403.2
+ },
+ {
+  "id": 8718,
+  "n": "GD Estoril Praia",
+  "elo": 1394.7
+ },
+ {
+  "id": 8724,
+  "n": "SC Farense",
+  "elo": 1392.8
+ },
+ {
+  "id": 8721,
+  "n": "Portimonense SC",
+  "elo": 1388.8
+ },
+ {
+  "id": 8702,
+  "n": "AVS Futebol SAD",
+  "elo": 1384.1
+ },
+ {
+  "id": 8703,
+  "n": "Belenenses SAD",
+  "elo": 1379.2
+ },
+ {
+  "id": 8708,
+  "n": "CD Tondela",
+  "elo": 1378.0
+ },
+ {
+  "id": 8716,
+  "n": "FC Vizela",
+  "elo": 1363.8
+ },
+ {
+  "id": 8714,
+  "n": "FC Paços de Ferreira",
+  "elo": 1360.0
+ },
+ {
+  "id": 8717,
+  "n": "GD Chaves",
+  "elo": 1345.6
+ },
+ {
+  "id": 8709,
+  "n": "CS Marítimo",
+  "elo": 1328.6
+ },
+ {
+  "id": 8704,
+  "n": "Boavista FC",
+  "elo": 1326.5
+ },
+ {
   "id": 108,
   "n": "FC Internazionale Milano",
   "elo": 1811.1

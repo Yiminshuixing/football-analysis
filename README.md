@@ -1,6 +1,6 @@
 # ⚽ 足彩分析系统
 
-基于 **市场赔率优先** + **射正泊松 / Elo 模型兜底** 的足球比赛预测系统。覆盖英超、德甲、西甲、意甲、法甲五大联赛（2020-21 起）。
+基于 **市场赔率优先** + **射正泊松 / Elo 模型兜底** 的足球比赛预测系统。覆盖英超、德甲、西甲、意甲、法甲五大联赛 + 葡超（2020-21 起）。葡超（2017）数据由 `tools/build_portugal.py` 从 football-data.co.uk 的 P1 CSV 生成（已完赛 7 季 + The Odds API 带回的近期未赛赛程）。
 
 ## 🌐 在线版本
 
@@ -161,7 +161,7 @@ football-analysis/
 实时赔率有两条路：
 
 - **页面按钮（按需，只作用于当前页面）**：选好联赛后点 **🔄 抓取本联赛未开赛赔率**，浏览器直接请求 The Odds API（当前联赛 1 credit），按 `docs/data/odds_aliases.json` 的队名别名表匹配到未开赛比赛，只更新当前页面内存，**不在浏览器保存 key 或赔率**。API key 来自仓库文件 `docs/data/odds_config.json`（随仓库提交，浏览器只读）。状态栏会显示匹配场次与剩余额度。
-- **脚本（写入仓库 JSON）**：`tools/fetch_upcoming_odds.py` 抓五大联赛并把实时赔率写回 `docs/data/matches_*.json` 与 `data/matches_*.json`（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`），已完赛比赛自动清理 `live_*`。本地跑：`python tools/fetch_upcoming_odds.py`（`--leagues 2021,2014` 只抓指定联赛）；也可在 GitHub Actions 里手动触发 **抓取未开赛赔率并写入仓库** workflow（`workflow_dispatch`，不设定时）。
+- **脚本（写入仓库 JSON）**：`tools/fetch_upcoming_odds.py` 抓五大联赛 + 葡超并把实时赔率写回 `docs/data/matches_*.json` 与 `data/matches_*.json`（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`），已完赛比赛自动清理 `live_*`。本地跑：`python tools/fetch_upcoming_odds.py`（`--leagues 2021,2014` 只抓指定联赛）；也可在 GitHub Actions 里手动触发 **抓取未开赛赔率并写入仓库** workflow（`workflow_dispatch`，不设定时）。
 
 数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛。API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → `docs/data/odds_config.json` → 仓库根 `.odds_api_key`（已 gitignore）。⚠️ 仓库公开时 `odds_config.json` 里的 key 也是公开的，注意轮换。
 
@@ -175,14 +175,14 @@ football-analysis/
 
 ### Elo 模型
 - 初始分 1500，K=32；升班马首季 1500，之后新队 1450
-- 每场比赛加主队主场优势（英超 80 / 德甲 115 / 西甲 115 / 意甲 60 / 法甲 75）
+- 每场比赛加主队主场优势（英超 80 / 德甲 115 / 西甲 115 / 意甲 60 / 法甲 75 / 葡超 100）
 - 净胜球系数：1 球 1.0x，2 球 1.25x，3+ 球 1.5x
 - 从 2020-21 全量重算、幂等；不跨季回归（保留全部历史信号）
 
 ### 融合策略
 - 概率 = w × Poisson + (1 - w) × Elo，再做温度校准
 - 射正模型赛季 w = 0.40；射正缺失回退进球模型时 w = 0.25
-- 五大联赛参数写在 `docs/data/leagues.json` 与 `backend/config.py`，前端与后端共用同一份
+- 联赛参数写在 `docs/data/leagues.json` 与 `backend/config.py`，前端与后端共用同一份
 
 ### 回测（无泄漏 walk-forward）
 ```bash

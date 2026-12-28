@@ -6,7 +6,7 @@
 2. 统一球队 ID：把 2025-26 及之前使用 7000+ 旧 ID 的球队映射到足球数据 API 的规范 ID，
    并把 2025-26 重复的比赛（两套 id 各一份）去重；
 3. 把 data/matches_*.json 里 extra_data 的射门/射正/角球/牌/半场/赔率抽成扁平字段合并进 docs；
-4. 重建 teams.json：只保留五大联赛出现过的球队，删掉国家队与孤儿队；
+4. 重建 teams.json：只保留六联赛出现过的球队，删掉国家队与孤儿队；
 5. 从 2020-21 全量重算 Elo（幂等，不跨季回归，升班马 1450 起步）；
 6. 补回源 API 缺失的一场（2025-26 法甲 Nantes vs Toulouse，取自 football-data.co.uk CSV）。
 
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "data"
 OLDDATA = ROOT / "data"
 
-LEAGUES = [2021, 2002, 2014, 2019, 2015]
+LEAGUES = [2021, 2002, 2014, 2019, 2015, 2017]
 
 # 旧数据（football-data.co.uk 导入）给这些球队发了 7000+ 的 ID；
 # 2026-27 起 football-data.org 用回了自己的 ID。统一映射到规范 ID。
@@ -64,10 +64,12 @@ EXTRA_MAP = {
 }
 
 def expected_matches(lid, season):
-    """每个联赛每个赛季的应赛场次（法甲 2023-24 起缩为 18 队 306 场）"""
+    """每个联赛每个赛季的应赛场次（法甲 2023-24 起缩为 18 队 306 场；葡超 18 队 306 场）"""
     if lid == 2015:
         return 306 if season >= "2023-24" else 380
-    return 306 if lid == 2002 else 380
+    if lid in (2002, 2017):
+        return 306
+    return 380
 
 # 源 API 缺失的比赛，用 football-data.co.uk 的 CSV 记录补回（比分/半场/统计齐全；赔率字段由 merge_odds_csv.py 并入）
 MANUAL_ADD = {

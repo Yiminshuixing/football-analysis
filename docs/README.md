@@ -42,7 +42,7 @@ python3 tools/merge_odds_csv.py
 # 1c. （可选，手动）抓取未开赛比赛实时赔率并写入 live_* 字段（docs/data 与 data/ 双写）；CI 不自动定时跑
 #     页面上的「🔄 抓取本联赛未开赛赔率」按钮只作用于当前页面；要让仓库 JSON 带上最新赔率就跑本脚本
 #     key 读 docs/data/odds_config.json（随仓库提交），也可用 --key / 环境变量 ODDS_API_KEY 覆盖；--offline 用缓存不耗额度
-python3 tools/fetch_upcoming_odds.py            # 五大联赛全部（5 credits）
+python3 tools/fetch_upcoming_odds.py            # 五大联赛 + 葡超全部（6 credits）
 python3 tools/fetch_upcoming_odds.py --leagues 2021,2014   # 只抓指定联赛
 
 # 2. 校验数据一致性（失败退出码 1，CI 也会跑）
@@ -59,7 +59,7 @@ git push
 ```
 
 数据目录说明（`docs/data/` 与 `data/` 内容一致）：
-- `leagues.json` — 五大联赛信息 + 模型参数（HFA、ρ、融合权重、温度、窗口/半衰期）
+- `leagues.json` — 联赛信息 + 模型参数（HFA、ρ、融合权重、温度、窗口/半衰期；含葡超 2017）
 - `teams.json` — 球队信息（规范 ID + Elo 评分，从 2020-21 全量重算）
 - `team_names.json` — 中英文队名映射（145 队全覆盖）
 - `matches_{leagueId}.json` — 各联赛比赛数据（含射正/射门等扩展统计；完整赔率：开盘/收盘 Avg、B365、Pinnacle、Max，大小球 2.5，亚盘，英超裁判；未开赛比赛含实时赔率 `live_pin_*` / `live_avg_*` / `live_books` / `live_updated`）

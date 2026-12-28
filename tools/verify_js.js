@@ -12,7 +12,7 @@ const src = fs.readFileSync(path.join(ROOT, 'docs', 'js', 'models.js'), 'utf8');
 const { PredictionService, EloRating, MarketOdds, fitXgToProbs, buildScoreGrid } =
     new Function(src + '; return { PredictionService, EloRating, MarketOdds, fitXgToProbs, buildScoreGrid };')();
 
-const LEAGUES = [2021, 2002, 2014, 2019, 2015];
+const LEAGUES = [2021, 2002, 2014, 2019, 2015, 2017];
 const EVAL_SEASONS = new Set(['2024-25', '2025-26', '2026-27']);
 const leagues = JSON.parse(fs.readFileSync(path.join(DATA, 'leagues.json'), 'utf8'));
 const paramsById = {};
@@ -77,7 +77,7 @@ for (const s of ['2024-25', '2025-26', '2026-27']) {
     const b = stats[s];
     console.log(`  ${s}: n=${b.n} logloss=${(b.ll / b.n).toFixed(4)} brier=${(b.brier / b.n).toFixed(4)} acc=${(b.acc / b.n * 100).toFixed(2)}%`);
 }
-const names = { 2021: '英超', 2002: '德甲', 2014: '西甲', 2019: '意甲', 2015: '法甲' };
+const names = { 2021: '英超', 2002: '德甲', 2014: '西甲', 2019: '意甲', 2015: '法甲', 2017: '葡超' };
 console.log('== 分联赛（24-25 + 25-26 + 26-27）==');
 for (const lid of LEAGUES) {
     const b = perLeague[lid];

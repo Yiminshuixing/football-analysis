@@ -41,13 +41,14 @@ RAW = ROOT / "data" / "raw_odds_api"
 API_URL = "https://api.the-odds-api.com/v4/sports/{sport}/odds/"
 MATCH_WINDOW_SECONDS = 36 * 3600   # 同一对阵开赛时间容差（处理改期）
 
-# league_id -> (The Odds API sport key, football-data 代码/缓存名)
+# league_id -> (The Odds API sport key, football-data 代码/缓存名)；五大联赛 + 葡超
 SPORTS = {
     2021: ("soccer_epl", "E0"),
     2002: ("soccer_germany_bundesliga", "D1"),
     2014: ("soccer_spain_la_liga", "SP1"),
     2019: ("soccer_italy_serie_a", "I1"),
     2015: ("soccer_france_ligue_one", "F1"),
+    2017: ("soccer_portugal_primeira_liga", "P1"),
 }
 
 # The Odds API 队名 -> 本项目规范队名（与 docs/data/matches_*.json / teams.json 一致）
@@ -101,6 +102,26 @@ ALIASES = {
         "Paris Saint Germain": "Paris Saint-Germain FC", "RC Lens": "Racing Club de Lens",
         "Rennes": "Stade Rennais FC 1901", "Strasbourg": "RC Strasbourg Alsace",
         "Toulouse": "Toulouse FC", "Troyes": "ES Troyes AC",
+    },
+    "P1": {
+        "Benfica": "SL Benfica", "SL Benfica": "SL Benfica", "FC Porto": "FC Porto", "Porto": "FC Porto",
+        "Sporting Lisbon": "Sporting CP", "Sporting CP": "Sporting CP", "Braga": "SC Braga", "SC Braga": "SC Braga",
+        "Sporting Braga": "SC Braga", "Vitória SC": "Vitória SC", "Vitoria SC": "Vitória SC",
+        "Vitória de Guimarães": "Vitória SC", "Famalicão": "FC Famalicão", "FC Famalicão": "FC Famalicão",
+        "FC Arouca": "FC Arouca", "Arouca": "FC Arouca", "GD Estoril Praia": "GD Estoril Praia",
+        "Estoril": "GD Estoril Praia", "Gil Vicente": "Gil Vicente FC", "Gil Vicente FC": "Gil Vicente FC",
+        "Moreirense FC": "Moreirense FC", "Moreirense": "Moreirense FC", "Casa Pia": "Casa Pia AC",
+        "Casa Pia AC": "Casa Pia AC", "Rio Ave FC": "Rio Ave FC", "Rio Ave": "Rio Ave FC",
+        "CD Santa Clara": "CD Santa Clara", "Santa Clara": "CD Santa Clara", "CD Nacional": "CD Nacional",
+        "Nacional": "CD Nacional", "Estrela Amadora": "Estrela da Amadora",
+        "Estrela da Amadora": "Estrela da Amadora", "SC Farense": "SC Farense", "Farense": "SC Farense",
+        "Boavista": "Boavista FC", "Boavista FC": "Boavista FC", "Portimonense": "Portimonense SC",
+        "Portimonense SC": "Portimonense SC", "FC Vizela": "FC Vizela", "Vizela": "FC Vizela",
+        "GD Chaves": "GD Chaves", "Chaves": "GD Chaves", "CD Tondela": "CD Tondela", "Tondela": "CD Tondela",
+        "FC Paços de Ferreira": "FC Paços de Ferreira", "CS Maritimo": "CS Marítimo",
+        "CS Marítimo": "CS Marítimo", "Marítimo": "CS Marítimo", "Académico de Viseu": "Académico de Viseu FC",
+        "Academico Viseu": "Académico de Viseu FC", "AVS": "AVS Futebol SAD", "AVS Futebol SAD": "AVS Futebol SAD",
+        "Alverca": "FC Alverca", "FC Alverca": "FC Alverca",
     },
 }
 

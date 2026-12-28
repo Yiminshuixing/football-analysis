@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "docs" / "data"
-LEAGUES = [2021, 2002, 2014, 2019, 2015]
+LEAGUES = [2021, 2002, 2014, 2019, 2015, 2017]
 KNOWN_MISSING = {}
 
 ODDS_FIELDS = [
@@ -38,6 +38,9 @@ LIVE_ODDS_FIELDS = ["live_pin_h", "live_pin_d", "live_pin_a", "live_avg_h", "liv
 def expected(lid, season):
     if lid == 2015:
         return 306 if season >= "2023-24" else 380
+    if lid == 2017:
+        # 葡超 2026-27 赛程只到「CSV 已完赛 + 实时赔率接口带回的近期场次」，赛季未完整排入
+        return None if season == "2026-27" else 306
     return 306 if lid == 2002 else 380
 
 
@@ -105,9 +108,15 @@ def main():
         if dup:
             errors.append(f"{lid} 有 {dup} 场重复对阵")
         for season, n in sorted(by_season.items()):
-            exp = expected(lid, season) - KNOWN_MISSING.get((lid, season), 0)
-            if n != exp:
-                errors.append(f"{lid} {season} 场次 {n}，期望 {exp}")
+            exp = expected(lid, season)
+            if exp is None:
+                # 未完整排赛程的赛季（葡超 2026-27）：只要求不超过满季场次
+                if n > 306:
+                    errors.append(f"{lid} {season} 场次 {n}，超过满季 306")
+            else:
+                exp -= KNOWN_MISSING.get((lid, season), 0)
+                if n != exp:
+                    errors.append(f"{lid} {season} 场次 {n}，期望 {exp}")
             # 历史赛季必须全部完赛
             fin = sum(1 for m in rows if m["season"] == season and m["status"] == "FINISHED")
             if season <= "2025-26" and fin != n:

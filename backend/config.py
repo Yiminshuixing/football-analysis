@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     football_api_base_url: str = "https://api.football-data.org/v4"
 
     # 关注的联赛
-    league_ids: str = "2021,2002,2014,2019,2015"
+    league_ids: str = "2021,2002,2014,2019,2015,2017"
 
     # 数据库
     database_url: str = "sqlite:///data/football.db"
@@ -62,6 +62,14 @@ class Settings(BaseSettings):
         2015: {
             "name": "Ligue 1",
             "elo_home_advantage": 75,
+            "dixon_coles_rho": -0.30,
+            "poisson_weight": 0.40,
+            "poisson_fallback_weight": 0.25,
+            "temperature": 1.0,
+        },
+        2017: {
+            "name": "Primeira Liga",
+            "elo_home_advantage": 100,
             "dixon_coles_rho": -0.30,
             "poisson_weight": 0.40,
             "poisson_fallback_weight": 0.25,
