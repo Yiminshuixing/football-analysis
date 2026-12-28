@@ -30,10 +30,13 @@ jobs:
           FOOTBALL_API_KEY: ${{ secrets.FOOTBALL_API_KEY }}
         run: python3 backend/data/league_data_updater.py
 
+      - name: 校验数据（场次 / 重复对阵 / 球队清单）
+        run: python3 tools/validate_data.py
+
       - name: 检查是否有变化
         id: check
         run: |
-          if [ -n "$(git status --porcelain docs/data/)" ]; then
+          if [ -n "$(git status --porcelain docs/data/ data/matches_*.json data/teams.json)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -45,10 +48,13 @@ jobs:
           git config user.name "联赛数据机器人"
           git config user.email "bot@football-analysis"
 
-          FINISHED=$(python3 -c "import json; print(sum(1 for m in json.load(open('docs/data/matches_2021.json')) if m['season']=='2026-27' and m['status']=='FINISHED'))")
+          # 当前赛季 + 五大联赛已完赛场次（不写死赛季）
+          INFO=$(python3 -c "import json,datetime,pathlib; t=datetime.date.today(); y=t.year; s=f'{y}-{str(y+1)[-2:]}' if t.month>=8 else f'{y-1}-{str(y)[-2:]}'; print(s, sum(1 for lid in (2021,2002,2014,2019,2015) for m in json.loads(pathlib.Path(f'docs/data/matches_{lid}.json').read_text(encoding='utf-8')) if m['season']==s and m['status']=='FINISHED'))")
+          SEASON=${INFO%% *}
+          FINISHED=${INFO##* }
 
-          git add docs/data/
-          git commit -m "auto: 🏆 欧洲联赛数据更新（新赛季已完赛 ${FINISHED} 场）"
+          git add docs/data/ data/matches_*.json data/teams.json data/leagues.json
+          git commit -m "auto: 🏆 欧洲联赛数据更新（${SEASON} 已完赛 ${FINISHED} 场）"
 
           # 用 GITHUB_TOKEN 推送（https 方式）
           git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}

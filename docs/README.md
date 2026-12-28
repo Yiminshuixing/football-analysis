@@ -29,66 +29,47 @@
 ### 更新步骤
 
 ```bash
-# 1. 运行 Python 后端导入新数据
-cd /home/ai/football-analysis
-python3 -c "from backend.data.csv_importer import import_all_leagues; import_all_leagues()"
+# 1. 拉取新赛季数据并合并（去重、重算 Elo、自动写 docs/data 与 data/ 两份镜像）
+cd football-analysis
+FOOTBALL_API_KEY=xxx python3 backend/data/league_data_updater.py
+#   先干跑看变更：python3 backend/data/league_data_updater.py --dry-run
+#   历史数据一次性清洗/重建（已执行，可重复）：python3 tools/rebuild_data.py
 
-# 2. 重新导出为 JSON
-python3 -c "
-import sqlite3, json
-conn = sqlite3.connect('data/football.db')
-conn.row_factory = sqlite3.Row
+# 2. 校验数据一致性（失败退出码 1，CI 也会跑）
+python3 tools/validate_data.py
 
-# 导出联赛
-leagues = []
-for r in conn.execute('SELECT id, name, code FROM leagues ORDER BY id'):
-    leagues.append(dict(r))
-with open('docs/data/leagues.json', 'w') as f:
-    json.dump(leagues, f, ensure_ascii=False)
+# 3. 可选：无泄漏 walk-forward 回测，核对模型效果
+python3 tools/evaluate.py --detail
+node tools/verify_js.js
 
-# 导出球队（含 Elo）
-teams = []
-for r in conn.execute('SELECT id, name, elo_rating FROM teams ORDER BY id'):
-    teams.append({'id': r['id'], 'n': r['name'], 'elo': round(r['elo_rating'], 1)})
-with open('docs/data/teams.json', 'w') as f:
-    json.dump(teams, f, ensure_ascii=False)
-
-# 导出各联赛比赛
-fields = ['id', 'league_id', 'season', 'utc_date', 'status',
-          'home_team_id', 'away_team_id', 'home_team_name', 'away_team_name',
-          'score_home', 'score_away', 'winner']
-for lid in [2021, 2002, 2014, 2019, 2015, 2022, 2023, 2024, 2025, 2026]:
-    matches = []
-    for r in conn.execute(f\"SELECT {','.join(fields)} FROM matches WHERE league_id=? ORDER BY utc_date\", (lid,)):
-        m = {k: r[k] for k in fields}
-        if m['utc_date']: m['utc_date'] = str(m['utc_date'])
-        matches.append(m)
-    with open(f'docs/data/matches_{lid}.json', 'w') as f:
-        json.dump(matches, f, ensure_ascii=False)
-    print(f'League {lid}: {len(matches)} matches')
-conn.close()
-"
-
-# 3. 提交并推送
-git add docs/data/
+# 4. 提交并推送
+git add docs/data/ data/matches_*.json data/teams.json data/leagues.json
 git commit -m "更新比赛数据"
 git push
 ```
 
+数据目录说明（`docs/data/` 与 `data/` 内容一致）：
+- `leagues.json` — 五大联赛信息 + 模型参数（HFA、ρ、融合权重、温度、窗口/半衰期）
+- `teams.json` — 球队信息（规范 ID + Elo 评分，从 2020-21 全量重算）
+- `team_names.json` — 中英文队名映射（145 队全覆盖）
+- `matches_{leagueId}.json` — 各联赛比赛数据（含射正/射门等扩展统计与赔率）
+- `matches_2023..2027.json` — 国际赛事/世界杯数据（保留，不参与五大联赛预测）
+
 ## 技术栈
 
 - **前端**: 纯 HTML + CSS + JavaScript（无框架）
-- **预测模型**: Poisson 分布 | Elo 评分 | Dixon-Coles 校正 | 融合模型
-- **数据源**: 本地 JSON 文件（从 SQLite 导出）
-- **赔率**: The Odds API（免费层）
+- **预测模型**: 射正泊松（缺射正回退进球泊松）| Elo 评分 | Dixon-Coles 校正 | 温度校准 | 融合模型
+- **数据源**: 本地 JSON 文件（Football-Data.org API 新赛季 + Football-Data.co.uk 历史/扩展统计/赔率）
+- **赔率**: 来自比赛数据自带赔率（Bet365 等），页面去水归一后与模型概率比较
 - **部署**: GitHub Pages（静态托管）
 
 ## 功能
 
-- ✅ 6 个联赛/赛事支持（英超、德甲、西甲、意甲、法甲、中超）
+- ✅ 5 个联赛支持（英超、德甲、西甲、意甲、法甲；已移除中超）
 - ✅ 中文/英文球队搜索
-- ✅ Poisson + Elo 融合模型预测
-- ✅ Dixon-Coles ρ 校正
+- ✅ 射正泊松 + Elo 融合模型预测
+- ✅ Dixon-Coles ρ 校正 + 温度校准
+- ✅ 赔率去水分析 + 价值提示
 - ✅ 赔率分析 + 凯利公式
 - ✅ 积分榜
 - ✅ 球队详情（近期状态、Elo 评分）

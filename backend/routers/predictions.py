@@ -99,11 +99,11 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
     home_recent = get_team_recent_form(db, home_team.id, venue="home", limit=5)
     away_recent = get_team_recent_form(db, away_team.id, venue="away", limit=5)
 
-    # Poisson 预测
+    # Poisson 预测（as_of=当前时间，仅用已结束的比赛；r3 默认 rho=-0.30）
     poisson = PoissonPredictor(db)
     poisson_result = poisson.predict_match(
         home_team.id, away_team.id, league_id,
-        rho=lp.get("dixon_coles_rho", 0.15),
+        rho=lp.get("dixon_coles_rho", -0.30),
     )
 
     # Elo 预测
@@ -111,8 +111,9 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
     elo = EloRating(db, home_advantage=elo_hfa)
     elo_result = elo.predict_match_probs(home_team.elo_rating, away_team.elo_rating)
 
-    # 融合
-    poisson_weight = lp.get("poisson_weight", 0.55)
+    # 融合：射正可用时泊松占 poisson_weight；射正缺失时只占 fallback 权重
+    is_shots = poisson_result.get("xg_mode") == "shots"
+    poisson_weight = lp.get("poisson_weight", 0.40) if is_shots else lp.get("poisson_fallback_weight", 0.25)
     elo_weight = 1.0 - poisson_weight
 
     home_win = poisson_result["home_win_prob"] * poisson_weight + elo_result["home_win_prob"] * elo_weight
@@ -120,27 +121,20 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
     away_win = poisson_result["away_win_prob"] * poisson_weight + elo_result["away_win_prob"] * elo_weight
     total = home_win + draw + away_win
     home_win, draw, away_win = home_win / total, draw / total, away_win / total
+    # 温度校准
+    temperature = lp.get("temperature", 1.0)
+    if temperature and abs(temperature - 1.0) > 1e-9:
+        q = [max(x, 1e-9) ** (1.0 / temperature) for x in (home_win, draw, away_win)]
+        qs = sum(q)
+        home_win, draw, away_win = q[0] / qs, q[1] / qs, q[2] / qs
 
     # 预测结果判定
     predicted_outcome = "HOME" if home_win > draw and home_win > away_win else \
                         "AWAY" if away_win > home_win and away_win > draw else "DRAW"
 
-    # 置信度
+    # 「置信度」= 校准后的最大概率
     max_prob = max(home_win, draw, away_win)
-    poisson_outcome = max(
-        ("HOME", poisson_result["home_win_prob"]),
-        ("DRAW", poisson_result["draw_prob"]),
-        ("AWAY", poisson_result["away_win_prob"]),
-        key=lambda x: x[1],
-    )[0]
-    elo_outcome = max(
-        ("HOME", elo_result["home_win_prob"]),
-        ("DRAW", elo_result["draw_prob"]),
-        ("AWAY", elo_result["away_win_prob"]),
-        key=lambda x: x[1],
-    )[0]
-    agreement = 1.0 if poisson_outcome == elo_outcome else 0.5
-    confidence = min(95, round((max_prob * 0.7 + agreement * 0.3) * 100, 1))
+    confidence = round(max_prob * 100, 1)
 
     # 赔率分析（如果用户提供了赔率）
     odds_analysis = None
@@ -195,6 +189,7 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
             "confidence": confidence,
             "home_xg": poisson_result["home_xg"],
             "away_xg": poisson_result["away_xg"],
+            "xg_mode": poisson_result.get("xg_mode"),
             "score_probabilities": poisson_result["score_probabilities"],
             "poisson_home_win": round(poisson_result["home_win_prob"], 4),
             "poisson_draw": round(poisson_result["draw_prob"], 4),
@@ -205,8 +200,9 @@ def manual_predict(req: ManualPredictRequest, db: Session = Depends(get_db)):
             "fusion_weights": {"poisson": poisson_weight, "elo": elo_weight},
             "league_params": {
                 "elo_home_advantage": elo_hfa,
-                "dixon_coles_rho": lp.get("dixon_coles_rho", 0.15),
+                "dixon_coles_rho": lp.get("dixon_coles_rho", -0.30),
                 "poisson_weight": poisson_weight,
+                "temperature": temperature,
             },
         },
         "odds_analysis": odds_analysis,

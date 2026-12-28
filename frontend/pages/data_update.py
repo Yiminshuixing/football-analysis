@@ -226,9 +226,9 @@ def render():
             st.markdown("---")
             nc1, nc2 = st.columns(2)
             with nc1:
-                new_league_name = st.text_input("🏷️ 联赛名称", placeholder="例：中超", key="new_lname")
+                new_league_name = st.text_input("🏷️ 联赛名称", placeholder="例：荷甲", key="new_lname")
             with nc2:
-                new_league_code = st.text_input("🔤 联赛代码", placeholder="例：CSL", key="new_lcode").upper()
+                new_league_code = st.text_input("🔤 联赛代码", placeholder="例：ED", key="new_lcode").upper()
             if not new_league_name or not new_league_code:
                 st.caption("请填写联赛名称和代码后上传")
 
@@ -254,7 +254,7 @@ def render():
                 st.error("请填写新建联赛的名称")
                 return
             if not new_league_code.strip():
-                st.error("请填写新建联赛的代码（如 CSL）")
+                st.error("请填写新建联赛的代码（如 ED）")
                 return
             league_code = new_league_code.strip()
 

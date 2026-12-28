@@ -1,6 +1,6 @@
 # ⚽ 足彩分析系统
 
-基于 **Poisson 分布** + **Elo 评分** 融合模型的足球比赛预测系统。覆盖英超、德甲、西甲、意甲、法甲五大联赛 + 中超。
+基于 **Poisson 分布**（射正/进球混合） + **Elo 评分** 融合模型的足球比赛预测系统。覆盖英超、德甲、西甲、意甲、法甲五大联赛（2020-21 起）。
 
 ## 🌐 在线版本
 
@@ -24,9 +24,9 @@
 
 - **🎯 比赛预测** — 输入主客队名称（中/英文）和博彩赔率，系统自动计算比分概率
 - **📥 数据更新** — 自动从 Football-Data.co.uk 下载 CSV 导入，或手动上传文件
-- **🧮 双模型融合** — Poisson 分布（进球率模型）+ Elo 评分（实力差模型），Dixon-Coles ρ 低分平局校正
-- **💹 赔率分析** — 对比模型概率 vs 市场赔率，标注价值投注机会
-- **📊 近期战绩** — 提取近5场主/客场成绩作为计算依据，清晰展示
+- **🧮 双模型融合** — 射正泊松（缺射正时回退进球泊松）+ Elo 评分，Dixon-Coles 低分校正 + 温度校准
+- **💹 赔率分析** — 模型概率 vs 市场去水概率，标注价值投注机会
+- **📊 近期战绩** — 提取近 10 场主/客场成绩（指数衰减）作为计算依据，清晰展示
 - **📱 移动端适配** — 响应式布局，手机访问同样友好
 
 ## 🏗 技术栈
@@ -36,8 +36,8 @@
 | 后端框架 | FastAPI (Python) |
 | 前端框架 | Streamlit |
 | 数据库 | SQLite (SQLAlchemy) |
-| 预测模型 | Poisson 回归 + Elo 评分系统 |
-| 数据源 | Football-Data.co.uk (免费 CSV) |
+| 预测模型 | 射正泊松 + Elo 评分融合 + Dixon-Coles |
+| 数据源 | Football-Data.org API（新赛季）+ Football-Data.co.uk CSV（历史数据、射正/赔率补充） |
 
 ## 🚀 快速开始
 
@@ -89,6 +89,8 @@ football-analysis/
 ├── backend/
 │   ├── main.py                  # FastAPI 应用
 │   ├── database.py              # 数据库模型
+│   ├── data/
+│   │   └── league_data_updater.py  # 拉取新赛季数据、去重、重算 Elo、写 JSON
 │   ├── routers/                 # API 路由
 │   │   ├── matches.py           # 比赛数据
 │   │   ├── predictions.py       # 预测接口
@@ -105,7 +107,12 @@ football-analysis/
 │   │   └── data_update.py       # 数据更新页面
 │   ├── utils.py                 # API 调用工具
 │   └── team_names.py            # 中英球队名映射
-├── data/                        # SQLite 数据库
+├── tools/                       # 数据清洗 / 回测 / 校验脚本
+│   ├── rebuild_data.py          # 一次性数据重建（去重、规范球队 ID、合并扩展数据、重算 Elo）
+│   ├── validate_data.py         # 数据一致性校验
+│   ├── evaluate.py              # Python 无泄漏 walk-forward 回测与参数扫描
+│   └── verify_js.js             # 前端 JS 模型口径核对
+├── data/                        # JSON 数据快照（与 docs/data 一致）
 ├── requirements.txt
 ├── Dockerfile
 └── start.sh
@@ -125,8 +132,8 @@ football-analysis/
 - 比分预测 + 置信度
 - 胜平负概率条
 - Top 8 比分概率格子
-- 近5场主/客场战绩
-- 模型概率 vs 市场赔率对比
+- 近 10 场主/客场战绩与计算基准
+- 模型概率 vs 市场去水概率对比
 - 价值投注建议
 
 ### 数据更新
@@ -136,28 +143,39 @@ football-analysis/
 
 ## 📊 预测模型
 
-### Poisson 模型
-- 分别计算主队进攻力、防守力，客队进攻力、防守力
-- 主场球队使用近5场主场数据，客场球队使用近5场客场数据
-- 指数衰减权重（半衰期5场），近期比赛权重更高
-- Dixon-Coles ρ 校正低比分平局概率
+### Poisson 模型（v3）
+- **基准**：每个联赛从历史已完赛比赛统计 主场/客场 每队场均进球（≈1.55 / 1.15）与场均射正（≈4.8 / 4.1）
+- **射正模型**（有射正数据的赛季）：预期进球 = 本队近 10 场同主/客场射正 × 对手同主/客场被射正 ÷ 联赛该主/客场场均射正
+- **进球模型**（回退）：预期进球 = 本队近 10 场同主/客场进球 × 对手被进球 ÷ 联赛该主/客场场均进球；2026-27 等暂无射正数据的赛季自动使用
+- **近期状态**：窗口 10 场、指数衰减半衰期 10 场（同主/客场分别统计）
+- **Dixon-Coles 校正**：标准 4 项 τ（0-0 / 1-0 / 0-1 / 1-1），ρ = -0.30（负值提高 0-0、1-1 概率、压低 1-0、0-1）
+- **温度校准**：T = 1.0（当前未缩放，参数保留可调）
 
 ### Elo 模型
-- 初始分 1500，K=32
-- 考虑主客场优势（HFA）
-- 净胜球加权（1球=1x，2球=1.5x，3+球=11/8x）
+- 初始分 1500，K=32；升班马首季 1500，之后新队 1450
+- 每场比赛加主队主场优势（英超 80 / 德甲 115 / 西甲 115 / 意甲 60 / 法甲 75）
+- 净胜球系数：1 球 1.0x，2 球 1.25x，3+ 球 1.5x
+- 从 2020-21 全量重算、幂等；不跨季回归（保留全部历史信号）
 
 ### 融合策略
-- Poisson 和 Elo 按联赛特定权重融合
-- 五大联赛各有独立参数（HFA、ρ、融合权重）
+- 概率 = w × Poisson + (1 - w) × Elo，再做温度校准
+- 射正模型赛季 w = 0.40；射正缺失回退进球模型时 w = 0.25
+- 五大联赛参数写在 `docs/data/leagues.json` 与 `backend/config.py`，前端与后端共用同一份
+
+### 回测（无泄漏 walk-forward）
+```bash
+python3 tools/evaluate.py --detail   # Python 全量回测 + 参数扫描
+node tools/verify_js.js              # 核对前端 JS 模型与 Python 一致
+python3 tools/validate_data.py       # 校验数据一致性与完整性
+python3 tools/rebuild_data.py --check  # 查看清洗后数据统计
+```
 
 ## 📄 数据来源
 
-[Football-Data.co.uk](https://www.football-data.co.uk/data.php) 免费 CSV 数据，包含：
+- [Football-Data.org API](https://www.football-data.org/)：新赛季赛程与比分（`backend/data/league_data_updater.py` 拉取并合并）
+- [Football-Data.co.uk](https://www.football-data.co.uk/data.php) CSV：历史赛季结果、射正/射门等统计、博彩赔率（Bet365、威廉希尔等）
 
-- 比赛结果和比分
-- 博彩赔率（Bet365、威廉希尔等十余家公司）
-- 统计数据（射门、控球率等，部分联赛）
+包含比赛结果与比分、射正/射门/角球/犯规/牌等扩展统计、多家公司赔率。
 
 ## ⚖️ 免责声明
 

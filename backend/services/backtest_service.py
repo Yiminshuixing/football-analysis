@@ -9,10 +9,11 @@ from typing import List, Dict, Optional
 from collections import defaultdict
 from sqlalchemy.orm import Session
 
-from backend.database import get_db_sync, Match, Team
+from backend.database import get_db_sync, Match, Team, League
 from backend.models.poisson import PoissonPredictor
 from backend.models.elo import EloRating
 from backend.models.ml_predictor import MLPredictor
+from backend.config import settings
 
 
 class BacktestService:
@@ -37,7 +38,10 @@ class BacktestService:
         if train_seasons is None:
             train_seasons = ["2020-21", "2021-22", "2022-23", "2023-24", "2024-25"]
 
-        # --- 阶段 1: 训练 Elo ---
+        lp = settings.league_params.get(league_id, {})
+        hfa = lp.get("elo_home_advantage", settings.elo_home_advantage)
+
+        # --- 阶段 1: 训练 Elo（每联赛主场优势）---
         train_matches = self.db.query(Match).filter(
             Match.league_id == league_id,
             Match.season.in_(train_seasons),
@@ -47,7 +51,7 @@ class BacktestService:
         ).order_by(Match.utc_date.asc()).all()
 
         # 初始化 Elo
-        elo = EloRating(self.db)
+        elo = EloRating(self.db, home_advantage=hfa)
         team_ratings = {}  # team_id -> rating
 
         # 收集出现的球队
@@ -118,14 +122,17 @@ class BacktestService:
                 # --- Elo 预测 ---
                 elo_probs = elo.predict_match_probs(home_r, away_r)
 
-                # --- Poisson 预测（使用赛季数据提高联赛均值精度）---
+                # --- Poisson 预测（as_of=比赛时间：只用开赛前已结束的比赛，杜绝未来信息泄漏）---
                 poisson_result = poisson.predict_match(
                     match.home_team_id, match.away_team_id, match.league_id,
-                    season=test_season,
+                    rho=lp.get("dixon_coles_rho", -0.30),
+                    as_of=match.utc_date,
                 )
 
-                # --- 融合 ---
-                pw, ew = 0.55, 0.45
+                # --- 融合（射正可用时泊松占 poisson_weight；缺射正时只占 fallback 权重）---
+                is_shots = poisson_result.get("xg_mode") == "shots"
+                pw = lp.get("poisson_weight", 0.40) if is_shots else lp.get("poisson_fallback_weight", 0.25)
+                ew = 1.0 - pw
                 home_w = (poisson_result["home_win_prob"] * pw +
                          elo_probs["home_win_prob"] * ew)
                 draw_p = (poisson_result["draw_prob"] * pw +
@@ -137,6 +144,12 @@ class BacktestService:
                 home_w /= total_p
                 draw_p /= total_p
                 away_w /= total_p
+                # 温度校准
+                temperature = lp.get("temperature", 1.0)
+                if temperature and abs(temperature - 1.0) > 1e-9:
+                    q = [max(x, 1e-9) ** (1.0 / temperature) for x in (home_w, draw_p, away_w)]
+                    qs = sum(q)
+                    home_w, draw_p, away_w = q[0] / qs, q[1] / qs, q[2] / qs
 
                 # 预测结果
                 probs = [("HOME", home_w), ("DRAW", draw_p), ("AWAY", away_w)]
@@ -152,21 +165,8 @@ class BacktestService:
                 else:
                     actual = "DRAW"
 
-                # 模型一致性（计算置信度用）
-                poisson_outcome = max(
-                    ("HOME", poisson_result["home_win_prob"]),
-                    ("DRAW", poisson_result["draw_prob"]),
-                    ("AWAY", poisson_result["away_win_prob"]),
-                    key=lambda x: x[1]
-                )[0]
-                elo_outcome = max(
-                    ("HOME", elo_probs["home_win_prob"]),
-                    ("DRAW", elo_probs["draw_prob"]),
-                    ("AWAY", elo_probs["away_win_prob"]),
-                    key=lambda x: x[1]
-                )[0]
-                agreement = 1.0 if poisson_outcome == elo_outcome else 0.5
-                confidence = min(95, round((max_prob * 0.7 + agreement * 0.3) * 100, 1))
+                # 「置信度」= 校准后的最大概率
+                confidence = round(max_prob * 100, 1)
 
                 # 是否猜对
                 is_correct = predicted_outcome == actual
@@ -275,8 +275,8 @@ class BacktestService:
         accuracy = correct_count / total_count * 100 if total_count > 0 else 0
         exact_accuracy = exact_score_correct / total_count * 100 if total_count > 0 else 0
 
-        # 按联赛统计
-        league = self.db.query(Match).filter(Match.league_id == league_id).first()
+        # 联赛名（原来误查了 Match 表，取到的是球队名）
+        league = self.db.query(League).filter(League.id == league_id).first()
 
         return {
             "league_id": league_id,
@@ -296,7 +296,7 @@ class BacktestService:
             },
             "recent_results": results[-50:],  # 最近 50 场
             "summary": {
-                "league_name": league.home_team_name if league else f"League {league_id}",
+                "league_name": league.name if league else f"League {league_id}",
             }
         }
 
@@ -331,7 +331,8 @@ class BacktestService:
             return {"error": f"联赛 {league_id} 赛季 {test_season} 没有已完成的比赛"}
 
         # 初始化 Elo（用训练数据训练）
-        elo = EloRating(self.db)
+        lp = settings.league_params.get(league_id, {})
+        elo = EloRating(self.db, home_advantage=lp.get("elo_home_advantage", settings.elo_home_advantage))
         team_ratings = defaultdict(lambda: 1500.0)
 
         train_matches = self.db.query(Match).filter(
@@ -362,7 +363,8 @@ class BacktestService:
             try:
                 # Poisson预测
                 poi = poisson.predict_match(match.home_team_id, match.away_team_id,
-                                            match.league_id, season=test_season)
+                                            match.league_id, rho=lp.get("dixon_coles_rho", -0.30),
+                                            as_of=match.utc_date)
                 # Elo预测
                 home_r = team_ratings.get(match.home_team_id, 1500.0)
                 away_r = team_ratings.get(match.away_team_id, 1500.0)
@@ -379,9 +381,11 @@ class BacktestService:
                     aw = (poi["away_win_prob"] * 0.35 + elo_pred["away_win_prob"] * 0.25 +
                           ml_pred["away_win_prob"] * 0.40)
                 else:
-                    hw = poi["home_win_prob"] * 0.55 + elo_pred["home_win_prob"] * 0.45
-                    dp = poi["draw_prob"] * 0.55 + elo_pred["draw_prob"] * 0.45
-                    aw = poi["away_win_prob"] * 0.55 + elo_pred["away_win_prob"] * 0.45
+                    is_shots = poi.get("xg_mode") == "shots"
+                    pw = lp.get("poisson_weight", 0.40) if is_shots else lp.get("poisson_fallback_weight", 0.25)
+                    hw = poi["home_win_prob"] * pw + elo_pred["home_win_prob"] * (1 - pw)
+                    dp = poi["draw_prob"] * pw + elo_pred["draw_prob"] * (1 - pw)
+                    aw = poi["away_win_prob"] * pw + elo_pred["away_win_prob"] * (1 - pw)
 
                 total_p = hw + dp + aw
                 hw, dp, aw = hw/total_p, dp/total_p, aw/total_p
@@ -397,15 +401,8 @@ class BacktestService:
                 else:
                     actual = "DRAW"
 
-                # 置信度
-                poisson_outcome = max(
-                    ("HOME", poi["home_win_prob"]), ("DRAW", poi["draw_prob"]),
-                    ("AWAY", poi["away_win_prob"]), key=lambda x: x[1])[0]
-                elo_outcome = max(
-                    ("HOME", elo_pred["home_win_prob"]), ("DRAW", elo_pred["draw_prob"]),
-                    ("AWAY", elo_pred["away_win_prob"]), key=lambda x: x[1])[0]
-                agreement = 1.0 if poisson_outcome == elo_outcome else 0.5
-                confidence = min(95, round((max_prob * 0.7 + agreement * 0.3) * 100, 1))
+                # 「置信度」= 校准后的最大概率
+                confidence = round(max_prob * 100, 1)
 
                 is_correct = pred_outcome == actual
                 if is_correct:

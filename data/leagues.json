@@ -1,50 +1,72 @@
 [
-  {
-    "id": 2002,
-    "name": "Bundesliga",
-    "code": "BL1",
-    "emblem_url": "https://crests.football-data.org/BL1.png",
-    "current_matchday": 34,
-    "updated_at": "2026-06-10 01:28:44.074244"
-  },
-  {
-    "id": 2014,
-    "name": "Primera Division",
-    "code": "PD",
-    "emblem_url": "https://crests.football-data.org/laliga.png",
-    "current_matchday": 38,
-    "updated_at": "2026-06-10 01:28:44.693289"
-  },
-  {
-    "id": 2015,
-    "name": "Ligue 1",
-    "code": "FL1",
-    "emblem_url": "https://crests.football-data.org/FL1.png",
-    "current_matchday": 33,
-    "updated_at": "2026-06-10 01:28:45.856167"
-  },
-  {
-    "id": 2019,
-    "name": "Serie A",
-    "code": "SA",
-    "emblem_url": "https://crests.football-data.org/c111.png",
-    "current_matchday": 38,
-    "updated_at": "2026-06-10 01:28:45.288682"
-  },
-  {
-    "id": 2021,
-    "name": "Premier League",
-    "code": "PL",
-    "emblem_url": "https://crests.football-data.org/PL.png",
-    "current_matchday": 38,
-    "updated_at": "2026-06-10 01:28:42.688188"
-  },
-  {
-    "id": 2022,
-    "name": "中超",
-    "code": "CN1",
-    "emblem_url": null,
-    "current_matchday": 0,
-    "updated_at": "2026-06-10 06:17:34.240135"
-  }
+ {
+  "id": 2002,
+  "name": "Bundesliga",
+  "code": "BL1",
+  "emblem_url": "https://crests.football-data.org/BL1.png",
+  "current_matchday": 34,
+  "updated_at": "2026-06-10 01:28:44.074244",
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
+ },
+ {
+  "id": 2014,
+  "name": "Primera Division",
+  "code": "PD",
+  "emblem_url": "https://crests.football-data.org/laliga.png",
+  "current_matchday": 38,
+  "updated_at": "2026-06-10 01:28:44.693289",
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
+ },
+ {
+  "id": 2015,
+  "name": "Ligue 1",
+  "code": "FL1",
+  "emblem_url": "https://crests.football-data.org/FL1.png",
+  "current_matchday": 33,
+  "updated_at": "2026-06-10 01:28:45.856167",
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
+ },
+ {
+  "id": 2019,
+  "name": "Serie A",
+  "code": "SA",
+  "emblem_url": "https://crests.football-data.org/c111.png",
+  "current_matchday": 38,
+  "updated_at": "2026-06-10 01:28:45.288682",
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
+ },
+ {
+  "id": 2021,
+  "name": "Premier League",
+  "code": "PL",
+  "emblem_url": "https://crests.football-data.org/PL.png",
+  "current_matchday": 38,
+  "updated_at": "2026-06-10 01:28:42.688188",
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
+ }
 ]

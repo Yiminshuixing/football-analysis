@@ -4,44 +4,59 @@
   "name": "Bundesliga",
   "code": "BL1",
   "elo_home_advantage": 115,
-  "dixon_coles_rho": 0.14,
-  "poisson_weight": 0.6
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
  },
  {
   "id": 2014,
   "name": "La Liga",
   "code": "PD",
   "elo_home_advantage": 115,
-  "dixon_coles_rho": 0.15,
-  "poisson_weight": 0.55
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
  },
  {
   "id": 2015,
   "name": "Ligue 1",
   "code": "FL1",
   "elo_home_advantage": 75,
-  "dixon_coles_rho": 0.14,
-  "poisson_weight": 0.55
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
  },
  {
   "id": 2019,
   "name": "Serie A",
   "code": "SA",
   "elo_home_advantage": 60,
-  "dixon_coles_rho": 0.17,
-  "poisson_weight": 0.5
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
  },
  {
   "id": 2021,
   "name": "Premier League",
   "code": "PL",
   "elo_home_advantage": 80,
-  "dixon_coles_rho": 0.18,
-  "poisson_weight": 0.55
- },
- {
-  "id": 2022,
-  "name": "中超",
-  "code": "CN1"
+  "dixon_coles_rho": -0.3,
+  "poisson_weight": 0.4,
+  "poisson_fallback_weight": 0.25,
+  "temperature": 1.0,
+  "recent_matches": 10,
+  "half_life": 10
  }
 ]

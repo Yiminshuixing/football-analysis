@@ -80,17 +80,6 @@ CN_TEAM_NAMES = {
     "大巴黎": "Paris SG", "巴黎": "Paris SG",
     "兰斯": "Reims", "雷恩": "Rennes", "圣埃蒂安": "St Etienne",
     "斯特拉斯堡": "Strasbourg", "图卢兹": "Toulouse", "特鲁瓦": "Troyes",
-    # 中超
-    "上海海港": "Shanghai Port FC", "上海申花": "Shanghai Shenhua",
-    "山东泰山": "Shandong Taishan", "北京国安": "Beijing Guoan",
-    "成都蓉城": "Chengdu Rongcheng", "河南": "Henan FC",
-    "河南队": "Henan FC", "天津津门虎": "Tianjin Jinmen Tiger",
-    "武汉三镇": "Wuhan Three Towns", "浙江": "Zhejiang Professional",
-    "浙江队": "Zhejiang Professional", "云南玉昆": "Yunnan Yukun",
-    "大连英博": "Dalian Yingbo", "青岛海牛": "Qingdao Hainiu",
-    "青岛西海岸": "Qingdao West Coast", "深圳新鹏城": "Shenzhen Peng City",
-    "梅州客家": "Meizhou Hakka", "长春亚泰": "Changchun Yatai",
-    "重庆铜梁龙": "Chongqing Tongliang Long", "辽宁铁人": "Liaoning Iron Man",
     # 国家队
     "中国": "China", "日本": "Japan", "韩国": "South Korea",
     "朝鲜": "North Korea", "澳大利亚": "Australia", "沙特": "Saudi Arabia",

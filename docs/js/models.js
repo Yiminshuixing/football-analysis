@@ -2,7 +2,13 @@
  * ⚽ 足彩预测模型 — Poisson 分布 + Elo 评分 + 融合模型
  *
  * 纯 JavaScript 实现，浏览器端运行
- * 移植自 Python backend/models/* + backend/services/prediction_service.py
+ * v3（2026-12）：
+ *   - 修正 xG 归一（per-team 基准，不再把 leagueAvg 当每队均值）
+ *   - 修正主队防守项（homeDefenseStr 用 homeStats.conceded）
+ *   - 修正 Dixon-Coles ρ 方向（负值放大低分平局），只保留标准 4 项
+ *   - 攻防状态改用「射正」(xG 代理) 计算，缺失时回退到进球
+ *   - 支持 asOf 截止时间，回测无未来信息泄漏
+ *   - 概率温度校准，参数从 docs/data/leagues.json 读取
  */
 
 // ==============================
@@ -20,199 +26,199 @@ function poissonPMF(k, lambda) {
     return Math.pow(lambda, k) * Math.exp(-lambda) / factorial(k);
 }
 
+function isFinishedMatch(m) {
+    return m && m.status === 'FINISHED' && m.score_home != null && m.score_away != null;
+}
+
+function clampXg(x) {
+    return Math.max(0.3, Math.min(x, 5.0));
+}
+
+// 联赛基准默认值（样本不足 30 场时用；五大联赛历史均值）
+const DEFAULT_BASELINE = {
+    homeGoals: 1.55, awayGoals: 1.15,
+    homeSot: 4.8, awaySot: 4.1,
+    nGames: 0, nShotGames: 0,
+};
+
+// 温度校准：T<1 让概率更尖锐，T>1 让概率更平滑
+function applyTemperature(probs, T) {
+    if (!T || Math.abs(T - 1) < 1e-9) return probs;
+    const q = probs.map(x => Math.pow(Math.max(x, 1e-9), 1.0 / T));
+    const s = q.reduce((a, b) => a + b, 0);
+    return q.map(x => x / s);
+}
+
 // ==============================
 // 2. Poisson 预测器（含 Dixon-Coles 校正）
 // ==============================
 class PoissonPredictor {
     /**
      * @param {Object} options
-     * @param {number} options.recentMatches - 考虑近期场次数 (default: 5)
-     * @param {number} options.rho - Dixon-Coles ρ 参数 (default: 0.15)
-     * @param {number} options.leagueAvgGoals - 联赛场均总进球 (default: 2.5)
+     * @param {number} options.recentMatches - 近期场次数 (default: 10)
+     * @param {number} options.halfLife - 指数衰减半衰期，单位：场 (default: 10)
+     * @param {number} options.rho - Dixon-Coles ρ (default: -0.2，负值放大低分平局)
      */
     constructor(options = {}) {
-        this.recentMatches = options.recentMatches || 5;
-        this.rho = options.rho != null ? options.rho : 0.15;
-        this.leagueAvgGoals = options.leagueAvgGoals || 2.5;
+        this.recentMatches = options.recentMatches || 10;
+        this.halfLife = options.halfLife || 10;
+        this.rho = options.rho != null ? options.rho : -0.2;
     }
 
     /**
-     * 计算球队加权场均进球/失球
-     * @param {Array} matches - 球队参与的比赛（已过滤）
-     * @param {number} teamId - 球队 ID
-     * @param {string|null} venue - 'home' | 'away' | null
-     * @returns {{ scored: number, conceded: number }}
+     * 联赛基准：主/客场场均进球与场均射正（只用已完赛比赛）
+     * @param {Array} matches
      */
-    calcTeamWeightedGoals(matches, teamId, venue = null) {
-        let filtered = matches;
-        if (venue === 'home') {
-            filtered = matches.filter(m => m.home_team_id === teamId);
-        } else if (venue === 'away') {
-            filtered = matches.filter(m => m.away_team_id === teamId);
+    static calcBaseline(matches) {
+        const fin = matches.filter(isFinishedMatch);
+        if (fin.length < 30) {
+            return { ...DEFAULT_BASELINE, nGames: fin.length };
         }
-
-        // 🔧 只算已结束的比赛（SCHEDULED 的 score=null 会被 || 0 当成 0，拉低攻击强度）
-        filtered = filtered.filter(m => m.status === 'FINISHED' && m.score_home != null && m.score_away != null);
-
-        // 取最近 N 场，按时间降序
-        const sorted = [...filtered].sort((a, b) => {
-            if (a.utc_date < b.utc_date) return 1;
-            if (a.utc_date > b.utc_date) return -1;
-            return 0;
-        }).slice(0, this.recentMatches);
-
-        if (sorted.length === 0) return { scored: 1.2, conceded: 1.2 };
-
-        // 指数衰减权重（半衰期=5场）
-        const halfLife = 5.0;
-        const decay = Math.log(2) / halfLife;
-
-        let totalWeightScored = 0;
-        let totalWeightConceded = 0;
-        let totalWeight = 0;
-
-        for (let i = 0; i < sorted.length; i++) {
-            const m = sorted[i];
-            const weight = Math.exp(-decay * i);
-            if (m.home_team_id === teamId) {
-                totalWeightScored += weight * (m.score_home || 0);
-                totalWeightConceded += weight * (m.score_away || 0);
-            } else {
-                totalWeightScored += weight * (m.score_away || 0);
-                totalWeightConceded += weight * (m.score_home || 0);
+        let hg = 0, ag = 0, hs = 0, as_ = 0, ns = 0;
+        for (const m of fin) {
+            hg += m.score_home;
+            ag += m.score_away;
+            if (m.hst != null && m.ast != null) {
+                hs += m.hst;
+                as_ += m.ast;
+                ns++;
             }
-            totalWeight += weight;
         }
-
-        if (totalWeight === 0) return { scored: 1.2, conceded: 1.2 };
-
+        const n = fin.length;
         return {
-            scored: totalWeightScored / totalWeight,
-            conceded: totalWeightConceded / totalWeight,
+            homeGoals: hg / n,
+            awayGoals: ag / n,
+            homeSot: ns >= 30 ? hs / ns : DEFAULT_BASELINE.homeSot,
+            awaySot: ns >= 30 ? as_ / ns : DEFAULT_BASELINE.awaySot,
+            nGames: n,
+            nShotGames: ns,
         };
     }
 
     /**
-     * 计算联赛场均进球
-     * @param {Array} matches - 所有比赛
-     * @returns {number}
+     * 球队在该场地（主/客）的近期加权进球与射正
+     * @returns {Object|null} null = 没有任何该场地历史
      */
-    static calcLeagueAvgGoals(matches) {
-        const finished = matches.filter(m => m.status === 'FINISHED' && m.score_home != null);
-        if (finished.length === 0) return 2.5;
-        const total = finished.reduce((s, m) => s + m.score_home + m.score_away, 0);
-        return total / finished.length;
+    calcTeamStats(matches, teamId, venue) {
+        const ms = matches.filter(m =>
+            isFinishedMatch(m) && (venue === 'home' ? m.home_team_id === teamId : m.away_team_id === teamId));
+        ms.sort((a, b) => (a.utc_date < b.utc_date ? -1 : a.utc_date > b.utc_date ? 1 : (a.id || 0) - (b.id || 0)));
+        const recent = ms.slice(-this.recentMatches);
+        if (!recent.length) return null;
+
+        const decay = Math.log(2) / this.halfLife;
+        const isHome = venue === 'home';
+        let w = 0, scored = 0, conceded = 0;
+        let sw = 0, sFor = 0, sAgainst = 0, shotGames = 0;
+        for (let i = 0; i < recent.length; i++) {
+            const m = recent[i];
+            const weight = Math.exp(-decay * (recent.length - 1 - i));
+            scored += weight * (isHome ? m.score_home : m.score_away);
+            conceded += weight * (isHome ? m.score_away : m.score_home);
+            w += weight;
+            if (m.hst != null && m.ast != null) {
+                sFor += weight * (isHome ? m.hst : m.ast);
+                sAgainst += weight * (isHome ? m.ast : m.hst);
+                sw += weight;
+                shotGames++;
+            }
+        }
+        const last = recent[recent.length - 1];
+        return {
+            scored: scored / w,
+            conceded: conceded / w,
+            shotsFor: shotGames > 0 ? sFor / sw : null,
+            shotsAgainst: shotGames > 0 ? sAgainst / sw : null,
+            shotGames,
+            // 最近一场是否有射正数据（数据源当前是否还在提供射正）；没有则整队回退到进球模型
+            latestHasShots: last.hst != null && last.ast != null,
+            games: recent.length,
+        };
     }
 
     /**
-     * Dixon-Coles 校正
+     * 标准 Dixon-Coles 校正（只修正 0-0 / 0-1 / 1-0 / 1-1 四个比分）
+     * τ(0,0)=1-λμρ, τ(0,1)=1+λρ, τ(1,0)=1+μρ, τ(1,1)=1-ρ；ρ<0 时放大低分平局
      */
-    dixonColesAdjust(scoreProbs, homeXg, awayXg) {
-        const rho = this.rho;
+    dixonColesAdjust(scoreProbs, homeXg, awayXg, rho) {
         const adjusted = {};
-
         for (const [key, prob] of Object.entries(scoreProbs)) {
             const [h, a] = key.split('-').map(Number);
             let tau = 1.0;
-
-            if (h <= 2 && a <= 2) {
-                if (h === 0 && a === 0) {
-                    tau = 1.0 - homeXg * awayXg * rho;
-                } else if (h === 0 && a === 1) {
-                    tau = 1.0 + homeXg * rho;
-                } else if (h === 1 && a === 0) {
-                    tau = 1.0 + awayXg * rho;
-                } else if (h === 1 && a === 1) {
-                    tau = 1.0 - rho;
-                } else if (h === 0 && a === 2) {
-                    tau = 1.0 - 0.5 * homeXg * rho;
-                } else if (h === 2 && a === 0) {
-                    tau = 1.0 - 0.5 * awayXg * rho;
-                } else if (h === 2 && a === 1) {
-                    tau = 1.0 + 0.5 * rho;
-                } else if (h === 1 && a === 2) {
-                    tau = 1.0 + 0.5 * rho;
-                }
+            if (h <= 1 && a <= 1) {
+                if (h === 0 && a === 0) tau = 1.0 - homeXg * awayXg * rho;
+                else if (h === 0 && a === 1) tau = 1.0 + homeXg * rho;
+                else if (h === 1 && a === 0) tau = 1.0 + awayXg * rho;
+                else if (h === 1 && a === 1) tau = 1.0 - rho;
                 tau = Math.max(tau, 0.01);
             }
-
             adjusted[key] = prob * tau;
         }
-
         return adjusted;
     }
 
     /**
      * 预测一场比赛
-     * @param {number} homeTeamId - 主队 ID
-     * @param {number} awayTeamId - 客队 ID
-     * @param {Array} allMatches - 联赛所有比赛
+     * @param {number} homeTeamId
+     * @param {number} awayTeamId
+     * @param {Array} allMatches - 联赛所有比赛（内含 SCHEDULED 也可，自动忽略）
      * @param {Object} [options]
-     * @param {number} [options.leagueAvg] - 联赛场均进球
-     * @param {number} [options.rho] - Dixon-Coles ρ
-     * @returns {Object} 预测结果
+     * @param {string} [options.asOf] - 截止时间（只使用 utc_date < asOf 的比赛），默认全部
+     * @param {number} [options.rho]
+     * @param {Object} [options.baseline]
      */
     predictMatch(homeTeamId, awayTeamId, allMatches, options = {}) {
-        const leagueAvg = options.leagueAvg || this.leagueAvgGoals;
         const rho = options.rho != null ? options.rho : this.rho;
-        this.rho = rho;
+        const asOf = options.asOf || null;
+        const usable = allMatches.filter(m => isFinishedMatch(m) && (!asOf || m.utc_date < asOf));
+        const base = options.baseline || PoissonPredictor.calcBaseline(usable);
 
-        // 筛选主客队比赛（按主客场）
-        const homeMatches = allMatches.filter(m =>
-            m.home_team_id === homeTeamId || m.away_team_id === homeTeamId
-        );
-        const awayMatches = allMatches.filter(m =>
-            m.home_team_id === awayTeamId || m.away_team_id === awayTeamId
-        );
+        const hStats = this.calcTeamStats(usable, homeTeamId, 'home');
+        const aStats = this.calcTeamStats(usable, awayTeamId, 'away');
 
-        // 主队只看其主场表现，客队只看其客场表现
-        const homeStats = this.calcTeamWeightedGoals(homeMatches, homeTeamId, 'home');
-        const awayStats = this.calcTeamWeightedGoals(awayMatches, awayTeamId, 'away');
+        // 缺失时回退到联赛基准
+        const hThreat = hStats ? hStats.scored : base.homeGoals;
+        const hDef = hStats ? hStats.conceded : base.awayGoals;
+        const aThreat = aStats ? aStats.scored : base.awayGoals;
+        const aDef = aStats ? aStats.conceded : base.homeGoals;
 
-        // 计算攻击/防守系数
-        const homeAttackStr = leagueAvg > 0 ? homeStats.scored / leagueAvg : 1.0;
-        const awayDefenseStr = leagueAvg > 0 ? awayStats.conceded / leagueAvg : 1.0;
-        const awayAttackStr = leagueAvg > 0 ? awayStats.scored / leagueAvg : 1.0;
-        const homeDefenseStr = leagueAvg > 0 ? awayStats.conceded / leagueAvg : 1.0;
+        // 进球模型：主队进球 = 主队主场进球 × 客队客场失球 ÷ 主场基准进球（客队同理）
+        const homeXgGoal = clampXg(hThreat * aDef / base.homeGoals);
+        const awayXgGoal = clampXg(aThreat * hDef / base.awayGoals);
 
-        // 预期进球
-        let homeXg = leagueAvg * homeAttackStr * awayDefenseStr;
-        let awayXg = leagueAvg * awayAttackStr * homeDefenseStr;
+        // 射正模型（xG 代理）：比分用射正比率，再换算回进球尺度
+        const useShots = !!(hStats && aStats &&
+            hStats.latestHasShots && aStats.latestHasShots &&
+            hStats.shotGames >= 3 && aStats.shotGames >= 3 &&
+            base.nShotGames >= 30 && base.homeSot > 0 && base.awaySot > 0);
 
-        // 防止极端值
-        homeXg = Math.max(0.3, Math.min(homeXg, 5.0));
-        awayXg = Math.max(0.3, Math.min(awayXg, 5.0));
+        let homeXg, awayXg;
+        if (useShots) {
+            homeXg = clampXg(base.homeGoals * (hStats.shotsFor / base.homeSot) * (aStats.shotsAgainst / base.homeSot));
+            awayXg = clampXg(base.awayGoals * (aStats.shotsFor / base.awaySot) * (hStats.shotsAgainst / base.awaySot));
+        } else {
+            homeXg = homeXgGoal;
+            awayXg = awayXgGoal;
+        }
 
-        // Poisson 分布计算比分概率
+        // Poisson 分布 → Dixon-Coles 校正 → 归一化
         const maxGoals = 10;
         const rawProbs = {};
-
         for (let h = 0; h <= maxGoals; h++) {
             for (let a = 0; a <= maxGoals; a++) {
                 const prob = poissonPMF(h, homeXg) * poissonPMF(a, awayXg);
-                if (prob > 0.0005) {
-                    rawProbs[`${h}-${a}`] = prob;
-                }
+                if (prob > 0.0005) rawProbs[`${h}-${a}`] = prob;
             }
         }
-
-        // Dixon-Coles 校正
-        const adjustedProbs = this.dixonColesAdjust(rawProbs, homeXg, awayXg);
-
-        // 归一化
+        const adjustedProbs = this.dixonColesAdjust(rawProbs, homeXg, awayXg, rho);
         let totalProb = 0;
         for (const p of Object.values(adjustedProbs)) totalProb += p;
-
         if (totalProb > 0) {
-            for (const key of Object.keys(adjustedProbs)) {
-                adjustedProbs[key] /= totalProb;
-            }
+            for (const key of Object.keys(adjustedProbs)) adjustedProbs[key] /= totalProb;
         }
 
-        // 胜平负概率
         let homeWinProb = 0, drawProb = 0, awayWinProb = 0;
         let bestScore = '0-0', bestProb = 0;
-
         for (const [key, p] of Object.entries(adjustedProbs)) {
             const [h, a] = key.split('-').map(Number);
             if (h > a) homeWinProb += p;
@@ -220,8 +226,7 @@ class PoissonPredictor {
             else awayWinProb += p;
             if (p > bestProb) { bestProb = p; bestScore = key; }
         }
-
-        // Top 10 比分
+        // bestScore 可能来自被过滤掉的极低概率比分，这里确保列表包含它
         const sortedScores = Object.entries(adjustedProbs)
             .sort((a, b) => b[1] - a[1])
             .slice(0, 10)
@@ -229,7 +234,6 @@ class PoissonPredictor {
                 const [h, a] = key.split('-').map(Number);
                 return { home: h, away: a, probability: Math.round(p * 10000) / 10000 };
             });
-
         const [predH, predA] = bestScore.split('-').map(Number);
 
         return {
@@ -240,21 +244,26 @@ class PoissonPredictor {
             predictedAwayScore: predA,
             homeXg: Math.round(homeXg * 100) / 100,
             awayXg: Math.round(awayXg * 100) / 100,
+            xgMode: useShots ? 'shots' : 'goals',
             scoreProbabilities: sortedScores,
-            model: 'poisson_v2',
-            // 附加数据用于展示
-            homeStats: {
-                scored: Math.round(homeStats.scored * 100) / 100,
-                conceded: Math.round(homeStats.conceded * 100) / 100,
-                attackStr: Math.round(homeAttackStr * 1000) / 1000,
-                defenseStr: Math.round(homeDefenseStr * 1000) / 1000,
-            },
-            awayStats: {
-                scored: Math.round(awayStats.scored * 100) / 100,
-                conceded: Math.round(awayStats.conceded * 100) / 100,
-                attackStr: Math.round(awayAttackStr * 1000) / 1000,
-                defenseStr: Math.round(awayDefenseStr * 1000) / 1000,
-            },
+            model: 'poisson_v3',
+            baseline: base,
+            homeStats: hStats ? {
+                scored: Math.round(hStats.scored * 100) / 100,
+                conceded: Math.round(hStats.conceded * 100) / 100,
+                shotsFor: hStats.shotsFor != null ? Math.round(hStats.shotsFor * 100) / 100 : null,
+                shotsAgainst: hStats.shotsAgainst != null ? Math.round(hStats.shotsAgainst * 100) / 100 : null,
+                shotGames: hStats.shotGames,
+                games: hStats.games,
+            } : null,
+            awayStats: aStats ? {
+                scored: Math.round(aStats.scored * 100) / 100,
+                conceded: Math.round(aStats.conceded * 100) / 100,
+                shotsFor: aStats.shotsFor != null ? Math.round(aStats.shotsFor * 100) / 100 : null,
+                shotsAgainst: aStats.shotsAgainst != null ? Math.round(aStats.shotsAgainst * 100) / 100 : null,
+                shotGames: aStats.shotGames,
+                games: aStats.games,
+            } : null,
         };
     }
 }
@@ -279,33 +288,27 @@ class EloRating {
      */
     updateRatings(homeRating, awayRating, homeScore, awayScore) {
         const homeEffective = homeRating + this.homeAdvantage;
-
         const expectedHome = this.expectedScore(homeEffective, awayRating);
         const expectedAway = 1.0 - expectedHome;
 
-        // 实际结果
         let actualHome, actualAway;
         if (homeScore > awayScore) { actualHome = 1.0; actualAway = 0.0; }
         else if (homeScore < awayScore) { actualHome = 0.0; actualAway = 1.0; }
         else { actualHome = 0.5; actualAway = 0.5; }
 
-        // 大比分调整
         const goalDiff = Math.abs(homeScore - awayScore);
         let goalFactor = 1.0;
         if (goalDiff >= 3) goalFactor = 1.5;
         else if (goalDiff >= 2) goalFactor = 1.25;
 
-        const newHome = homeRating + this.kFactor * goalFactor * (actualHome - expectedHome);
-        const newAway = awayRating + this.kFactor * goalFactor * (actualAway - expectedAway);
-
-        return { newHome, newAway };
+        return {
+            newHome: homeRating + this.kFactor * goalFactor * (actualHome - expectedHome),
+            newAway: awayRating + this.kFactor * goalFactor * (actualAway - expectedAway),
+        };
     }
 
     /**
      * 基于 Elo 预测比赛概率
-     * @param {number} homeRating
-     * @param {number} awayRating
-     * @returns {{ homeWinProb: number, drawProb: number, awayWinProb: number }}
      */
     predictMatchProbs(homeRating, awayRating) {
         const homeEffective = homeRating + this.homeAdvantage;
@@ -329,32 +332,19 @@ class EloRating {
 
     /**
      * 批量计算所有球队 Elo 评分
-     * @param {Array} matches - 所有比赛（需按时间升序）
-     * @param {Object} initialRatings - { teamId: rating }
-     * @returns {Object} { teamId: rating }
      */
     recalculateAll(matches, initialRatings = {}) {
         const ratings = { ...initialRatings };
         const finished = matches
-            .filter(m => m.status === 'FINISHED' && m.score_home != null && m.score_away != null)
-            .sort((a, b) => {
-                if (a.utc_date < b.utc_date) return -1;
-                if (a.utc_date > b.utc_date) return 1;
-                return 0;
-            });
-
+            .filter(isFinishedMatch)
+            .sort((a, b) => (a.utc_date < b.utc_date ? -1 : a.utc_date > b.utc_date ? 1 : (a.id || 0) - (b.id || 0)));
         for (const m of finished) {
-            const hRating = ratings[m.home_team_id] || this.initialRating;
-            const aRating = ratings[m.away_team_id] || this.initialRating;
-
-            const { newHome, newAway } = this.updateRatings(
-                hRating, aRating,
-                m.score_home, m.score_away
-            );
+            const hRating = ratings[m.home_team_id] != null ? ratings[m.home_team_id] : this.initialRating;
+            const aRating = ratings[m.away_team_id] != null ? ratings[m.away_team_id] : this.initialRating;
+            const { newHome, newAway } = this.updateRatings(hRating, aRating, m.score_home, m.score_away);
             ratings[m.home_team_id] = newHome;
             ratings[m.away_team_id] = newAway;
         }
-
         return ratings;
     }
 }
@@ -365,16 +355,15 @@ class EloRating {
 class PredictionService {
     /**
      * @param {Object} options
-     * @param {Object} options.leagueParams - 联赛参数 { [leagueId]: { eloHomeAdv, dixonColesRho, poissonWeight } }
-     * @param {number} options.defaultEloHomeAdv - 默认主场优势
-     * @param {number} options.defaultRho - 默认 Dixon-Coles ρ
-     * @param {number} options.defaultPoissonWeight - 默认 Poisson 权重
+     * @param {Object} options.leagueParams - 来自 leagues.json 的参数，{ [leagueId]: {...} }
      */
     constructor(options = {}) {
         this.leagueParams = options.leagueParams || {};
-        this.defaultEloHomeAdv = options.defaultEloHomeAdv || 100;
-        this.defaultRho = options.defaultRho || 0.15;
-        this.defaultPoissonWeight = options.defaultPoissonWeight || 0.55;
+        this.defaultEloHomeAdv = options.defaultEloHomeAdv != null ? options.defaultEloHomeAdv : 100;
+        this.defaultRho = options.defaultRho != null ? options.defaultRho : -0.2;
+        this.defaultPoissonWeight = options.defaultPoissonWeight != null ? options.defaultPoissonWeight : 0.5;
+        this.defaultFallbackWeight = options.defaultFallbackWeight != null ? options.defaultFallbackWeight : 0.25;
+        this.defaultTemperature = options.defaultTemperature != null ? options.defaultTemperature : 1.0;
     }
 
     _getLeagueParams(leagueId) {
@@ -390,52 +379,51 @@ class PredictionService {
      * @param {number} data.awayElo
      * @param {number} data.leagueId
      * @param {Array} data.matches - 该联赛所有比赛
-     * @param {number} [data.leagueAvg] - 联赛场均进球
-     * @returns {Object} 预测结果
+     * @param {string} [data.asOf] - 截止日期（回测用）
      */
     predict(data) {
         const lp = this._getLeagueParams(data.leagueId);
-        const eloHfa = lp.eloHomeAdv || this.defaultEloHomeAdv;
-        const rho = lp.dixonColesRho || this.defaultRho;
-        const poissonWeight = lp.poissonWeight || this.defaultPoissonWeight;
+        const eloHfa = lp.elo_home_advantage != null ? lp.elo_home_advantage : this.defaultEloHomeAdv;
+        const rho = lp.dixon_coles_rho != null ? lp.dixon_coles_rho : this.defaultRho;
+        const pw = lp.poisson_weight != null ? lp.poisson_weight : this.defaultPoissonWeight;
+        const fw = lp.poisson_fallback_weight != null ? lp.poisson_fallback_weight : this.defaultFallbackWeight;
+        const T = lp.temperature != null ? lp.temperature : this.defaultTemperature;
 
-        // Poisson 预测
-        const leagueAvg = data.leagueAvg || PoissonPredictor.calcLeagueAvgGoals(data.matches);
-        const poissonPred = new PoissonPredictor({ leagueAvgGoals: leagueAvg, rho });
+        // Poisson（射正模型；射正缺失时自动回退到进球模型）
+        const poissonPred = new PoissonPredictor({
+            recentMatches: lp.recent_matches || 10,
+            halfLife: lp.half_life || 10,
+            rho,
+        });
         const poissonResult = poissonPred.predictMatch(
-            data.homeTeamId, data.awayTeamId, data.matches, { leagueAvg, rho }
+            data.homeTeamId, data.awayTeamId, data.matches, { rho, asOf: data.asOf }
         );
 
-        // Elo 预测
+        // Elo
         const eloPred = new EloRating({ homeAdvantage: eloHfa });
         const eloResult = eloPred.predictMatchProbs(data.homeElo, data.awayElo);
 
-        // 融合
+        // 融合：射正可用时泊松占 poisson_weight；射正缺失时（如 2026-27）泊松只占 fallback_weight
+        const poissonWeight = poissonResult.xgMode === 'shots' ? pw : fw;
         const eloWeight = 1.0 - poissonWeight;
-        let homeWin = poissonResult.homeWinProb * poissonWeight + eloResult.homeWinProb * eloWeight;
-        let draw = poissonResult.drawProb * poissonWeight + eloResult.drawProb * eloWeight;
-        let awayWin = poissonResult.awayWinProb * poissonWeight + eloResult.awayWinProb * eloWeight;
+        let blended = [
+            poissonResult.homeWinProb * poissonWeight + eloResult.homeWinProb * eloWeight,
+            poissonResult.drawProb * poissonWeight + eloResult.drawProb * eloWeight,
+            poissonResult.awayWinProb * poissonWeight + eloResult.awayWinProb * eloWeight,
+        ];
+        let t = blended[0] + blended[1] + blended[2];
+        if (t > 0) blended = blended.map(x => x / t);
+        // 温度校准
+        blended = applyTemperature(blended, T);
+        const [homeWin, draw, awayWin] = blended;
 
-        const total = homeWin + draw + awayWin;
-        homeWin /= total;
-        draw /= total;
-        awayWin /= total;
-
-        // 预测结果
         let predictedOutcome = 'DRAW';
         if (homeWin > draw && homeWin > awayWin) predictedOutcome = 'HOME';
         else if (awayWin > homeWin && awayWin > draw) predictedOutcome = 'AWAY';
 
-        // 置信度
+        // "置信度" = 校准后的最大概率，不再使用拍脑袋的一致性加权公式
         const maxProb = Math.max(homeWin, draw, awayWin);
-        const poissonOutcome = poissonResult.homeWinProb > poissonResult.drawProb && poissonResult.homeWinProb > poissonResult.awayWinProb ? 'HOME'
-            : poissonResult.awayWinProb > poissonResult.homeWinProb && poissonResult.awayWinProb > poissonResult.drawProb ? 'AWAY'
-            : 'DRAW';
-        const eloOutcome = eloResult.homeWinProb > eloResult.drawProb && eloResult.homeWinProb > eloResult.awayWinProb ? 'HOME'
-            : eloResult.awayWinProb > eloResult.homeWinProb && eloResult.awayWinProb > eloResult.drawProb ? 'AWAY'
-            : 'DRAW';
-        const modelAgreement = poissonOutcome === eloOutcome ? 1.0 : 0.5;
-        const confidence = Math.min(95, Math.round((maxProb * 0.7 + modelAgreement * 0.3) * 100 * 10) / 10);
+        const confidence = Math.round(maxProb * 1000) / 10;
 
         return {
             homeWinProb: Math.round(homeWin * 10000) / 10000,
@@ -447,17 +435,32 @@ class PredictionService {
             confidence,
             poissonResult,
             eloResult,
+            baseline: poissonResult.baseline,
             modelWeights: { poisson: poissonWeight, elo: eloWeight },
-            leagueParams: { eloHomeAdv: eloHfa, dixonColesRho: rho, poissonWeight },
+            leagueParams: {
+                eloHomeAdv: eloHfa,
+                dixonColesRho: rho,
+                poissonWeight,
+                poissonWeightFull: pw,
+                fallbackWeight: fw,
+                temperature: T,
+            },
         };
     }
 }
 
 // ==============================
-// 5. 赔率分析工具
+// 5. 赔率分析工具（全部先去水）
 // ==============================
 const OddsUtils = {
     impliedProb(odds) { return odds > 0 ? 1 / odds : 0; },
+
+    /** 去水后的市场隐含概率（三项之和 = 1） */
+    fairProbs(homeOdds, drawOdds, awayOdds) {
+        const inv = [homeOdds, drawOdds, awayOdds].map(o => (o > 0 ? 1 / o : 0));
+        const s = inv[0] + inv[1] + inv[2];
+        return s > 0 ? inv.map(x => x / s) : [0, 0, 0];
+    },
 
     valueRatio(modelProb, impliedProb) {
         return impliedProb > 0 ? modelProb / impliedProb : 0;
@@ -479,12 +482,11 @@ const OddsUtils = {
 // ==============================
 function calcStandings(matches) {
     const stats = {};
-    const finished = matches.filter(m => m.status === 'FINISHED' && m.score_home != null);
-
+    const finished = matches.filter(isFinishedMatch);
     for (const m of finished) {
-        for (const { teamId, teamName, gf, ga, isHome } of [
-            { teamId: m.home_team_id, teamName: m.home_team_name, gf: m.score_home, ga: m.score_away, isHome: true },
-            { teamId: m.away_team_id, teamName: m.away_team_name, gf: m.score_away, ga: m.score_home, isHome: false },
+        for (const { teamId, teamName, gf, ga } of [
+            { teamId: m.home_team_id, teamName: m.home_team_name, gf: m.score_home, ga: m.score_away },
+            { teamId: m.away_team_id, teamName: m.away_team_name, gf: m.score_away, ga: m.score_home },
         ]) {
             if (!stats[teamId]) {
                 stats[teamId] = { teamId, teamName: teamName || `Team ${teamId}`, played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0, pts: 0 };
@@ -498,7 +500,6 @@ function calcStandings(matches) {
             else { s.drawn++; s.pts += 1; }
         }
     }
-
     return Object.values(stats).sort((a, b) => {
         if (b.pts !== a.pts) return b.pts - a.pts;
         const gdA = a.gf - a.ga, gdB = b.gf - b.ga;

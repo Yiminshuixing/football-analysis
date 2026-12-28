@@ -16,48 +16,56 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///data/football.db"
 
     # 预测参数（全局默认值）
-    poisson_recent_matches: int = 5  # Poisson模型考虑的近期场次数
+    poisson_recent_matches: int = 10  # Poisson 模型考虑的近期场次数（v3：由 5 调到 10）
+    poisson_half_life: float = 10.0   # 指数衰减半衰期（场）
     elo_initial_rating: float = 1500.0
     elo_home_advantage: float = 100.0  # 默认主场优势
     elo_k_factor: float = 32.0
 
-    # 联赛特定参数表
-    # 基于 2020-21 ~ 2025-26 六赛季数据校准
+    # 联赛特定参数表（与 docs/data/leagues.json 保持一致）
+    # v3：无泄露 walk-forward 回测（2024-25 选参、2025-26 验证）后确定
+    #   rho=-0.30（标准 DC，4 项 τ），poisson_weight=0.40（射正泊松+Elo）
+    #   poisson_fallback_weight=0.25（射正缺失回退进球泊松），temperature=1.0
     league_params: Dict[int, dict] = {
-        # 英超 — 中等主场优势，高平局率
         2021: {
             "name": "Premier League",
             "elo_home_advantage": 80,
-            "dixon_coles_rho": 0.18,
-            "poisson_weight": 0.55,
+            "dixon_coles_rho": -0.30,
+            "poisson_weight": 0.40,
+            "poisson_fallback_weight": 0.25,
+            "temperature": 1.0,
         },
-        # 德甲 — 高进球，强主场优势
         2002: {
             "name": "Bundesliga",
             "elo_home_advantage": 115,
-            "dixon_coles_rho": 0.14,
-            "poisson_weight": 0.60,
+            "dixon_coles_rho": -0.30,
+            "poisson_weight": 0.40,
+            "poisson_fallback_weight": 0.25,
+            "temperature": 1.0,
         },
-        # 西甲 — 强主场优势，偏低进球
         2014: {
             "name": "La Liga",
             "elo_home_advantage": 115,
-            "dixon_coles_rho": 0.15,
-            "poisson_weight": 0.55,
+            "dixon_coles_rho": -0.30,
+            "poisson_weight": 0.40,
+            "poisson_fallback_weight": 0.25,
+            "temperature": 1.0,
         },
-        # 意甲 — 弱主场优势，低进球，高平局
         2019: {
             "name": "Serie A",
             "elo_home_advantage": 60,
-            "dixon_coles_rho": 0.17,
-            "poisson_weight": 0.50,
+            "dixon_coles_rho": -0.30,
+            "poisson_weight": 0.40,
+            "poisson_fallback_weight": 0.25,
+            "temperature": 1.0,
         },
-        # 法甲 — 略弱主场优势
         2015: {
             "name": "Ligue 1",
             "elo_home_advantage": 75,
-            "dixon_coles_rho": 0.14,
-            "poisson_weight": 0.55,
+            "dixon_coles_rho": -0.30,
+            "poisson_weight": 0.40,
+            "poisson_fallback_weight": 0.25,
+            "temperature": 1.0,
         },
     }
 

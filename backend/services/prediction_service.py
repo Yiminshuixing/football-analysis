@@ -23,10 +23,20 @@ class PredictionService:
         self.elo = EloRating(self.db)
 
     def _league_params(self, league_id: int) -> dict:
-        """获取联赛特定参数，不存在则返回默认值"""
+        """获取联赛特定参数，不存在则返回 v3 默认值"""
         if league_id and league_id in settings.league_params:
             return settings.league_params[league_id]
-        return {"elo_home_advantage": 100, "poisson_weight": 0.55, "dixon_coles_rho": 0.15}
+        return {"elo_home_advantage": 100, "poisson_weight": 0.40,
+                "poisson_fallback_weight": 0.25, "dixon_coles_rho": -0.30, "temperature": 1.0}
+
+    @staticmethod
+    def _apply_temperature(probs, temperature: float):
+        """温度校准（概率^(1/T) 后归一化）；T=1 表示不调整"""
+        if not temperature or abs(temperature - 1.0) < 1e-9:
+            return probs
+        q = [max(x, 1e-9) ** (1.0 / temperature) for x in probs]
+        s = sum(q)
+        return [x / s for x in q]
 
     def predict_match(self, match: Match) -> dict:
         """对单场比赛进行综合预测
@@ -39,10 +49,10 @@ class PredictionService:
         """
         lp = self._league_params(match.league_id)
 
-        # Poisson 模型预测（传入联赛特定 ρ）
+        # Poisson 模型预测（传入联赛特定 ρ；as_of=比赛时间，杜绝未来信息泄漏）
         poisson_result = self.poisson.predict_match(
             match.home_team_id, match.away_team_id, match.league_id,
-            rho=lp["dixon_coles_rho"],
+            rho=lp["dixon_coles_rho"], as_of=match.utc_date,
         )
 
         # Elo 模型预测（用联赛特定主场优势）
@@ -57,8 +67,9 @@ class PredictionService:
         elo_pred = EloRating(self.db, home_advantage=elo_hfa)
         elo_result = elo_pred.predict_match_probs(home_elo, away_elo)
 
-        # 综合两种模型（联赛特定权重）
-        poisson_weight = lp["poisson_weight"]
+        # 综合两种模型：射正可用时泊松占 poisson_weight；射正缺失时只占 fallback 权重
+        is_shots = poisson_result.get("xg_mode") == "shots"
+        poisson_weight = lp["poisson_weight"] if is_shots else lp.get("poisson_fallback_weight", 0.25)
         elo_weight = 1.0 - poisson_weight
 
         home_win = (poisson_result["home_win_prob"] * poisson_weight +
@@ -68,11 +79,13 @@ class PredictionService:
         away_win = (poisson_result["away_win_prob"] * poisson_weight +
                     elo_result["away_win_prob"] * elo_weight)
 
-        # 归一化
+        # 归一化 + 温度校准
         total = home_win + draw + away_win
         home_win /= total
         draw /= total
         away_win /= total
+        temperature = lp.get("temperature", 1.0)
+        home_win, draw, away_win = self._apply_temperature([home_win, draw, away_win], temperature)
 
         # 预测比分（使用 Poisson 的最可能比分）
         predicted_home = poisson_result["predicted_home_score"]
@@ -86,33 +99,22 @@ class PredictionService:
         else:
             predicted_outcome = "DRAW"
 
-        # 置信度计算：基于最大概率和模型一致性
+        # 「置信度」改为校准后的最大概率（旧版 0.7*maxProb+0.3*一致性 是未校准的拍脑袋公式）
         max_prob = max(home_win, draw, away_win)
-        # 模型一致性：两个模型预测相同结果的概率
-        poisson_outcome = max(
-            ("HOME", poisson_result["home_win_prob"]),
-            ("DRAW", poisson_result["draw_prob"]),
-            ("AWAY", poisson_result["away_win_prob"]),
-            key=lambda x: x[1]
-        )[0]
-        elo_outcome = max(
-            ("HOME", elo_result["home_win_prob"]),
-            ("DRAW", elo_result["draw_prob"]),
-            ("AWAY", elo_result["away_win_prob"]),
-            key=lambda x: x[1]
-        )[0]
-        model_agreement = 1.0 if poisson_outcome == elo_outcome else 0.5
-
-        confidence = min(95, round((max_prob * 0.7 + model_agreement * 0.3) * 100, 1))
+        confidence = round(max_prob * 100, 1)
 
         model_details = {
             "poisson": poisson_result,
             "elo": elo_result,
             "weights": {"poisson": poisson_weight, "elo": elo_weight},
+            "xg_mode": poisson_result.get("xg_mode"),
             "league_params": {
                 "elo_home_advantage": elo_hfa,
                 "dixon_coles_rho": lp["dixon_coles_rho"],
                 "poisson_weight": poisson_weight,
+                "poisson_weight_full": lp["poisson_weight"],
+                "fallback_weight": lp.get("poisson_fallback_weight", 0.25),
+                "temperature": temperature,
             },
         }
 
