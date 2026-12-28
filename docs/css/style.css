@@ -253,6 +253,7 @@ body {
 .mb-h-note { font-size: 0.8rem; color: var(--text-secondary); }
 .mb-h-why { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 4px; }
 .mb-h-link { font-size: 0.82rem; margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--border); }
+.mb-missing { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.6; margin: -4px 0 10px 2px; padding: 6px 8px; border-left: 3px solid rgba(26,115,232,0.45); background: rgba(26,115,232,0.05); border-radius: 4px; }
 .mb-table { display: flex; flex-direction: column; gap: 4px; }
 .mb-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 0.8rem; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.02); }
 .mb-row.pos { background: rgba(52,168,83,0.08); }

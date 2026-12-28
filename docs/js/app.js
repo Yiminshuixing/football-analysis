@@ -365,6 +365,34 @@ function ahDrawEventText(line) {
     if (Math.abs(margin) < 1e-9) return '即平局';
     return margin > 0 ? `主队正好净胜 ${margin} 球` : `主队正好净负 ${-margin} 球`;
 }
+/** 体彩让球盘某一项赢盘的条件（line 为主队让球数，负=主队让球；side: 'home' 主让球胜 | 'away' 客让球胜 | 'draw' 让球平） */
+function ahBetCondition(line, side) {
+    if (side === 'draw') return ahDrawEventText(line);
+    if (side === 'home') {
+        const m = -line + 1;   // 主队至少净胜 m 球才赢「主让球胜」
+        if (m > 0) return `主队净胜 ${m} 球及以上`;
+        if (m === 0) return '主队赢或平（不败）';
+        return `主队最多输 ${-m} 球`;
+    }
+    const n = line + 1;        // 客队至少净胜 n 球才赢「客让球胜」
+    if (n > 0) return `客队净胜 ${n} 球及以上`;
+    if (n === 0) return '客队赢或平（不败）';
+    return `客队最多输 ${-n} 球`;
+}
+/** 让球盘某项 vs 「胜/平/负」本身的门槛比较（历史倾向对到让球盘时解释用） */
+function ahBetCompareText(line, side) {
+    if (side === 'draw') return `让球平要求「${ahDrawEventText(line)}」，和「平局」不是一回事`;
+    if (side === 'home') {
+        const m = -line + 1;
+        if (m === 1) return '平手盘的主队让球胜就是「主胜」本身';
+        if (m <= 0) return `比「主胜」宽松（${ahBetCondition(line, 'home')}也算赢盘）`;
+        return `比「主胜」门槛更高（要求${ahBetCondition(line, 'home')}，比主胜多净胜 ${m - 1} 球）`;
+    }
+    const n = line + 1;
+    if (n === 1) return '平手盘的客队让球胜就是「客胜」本身';
+    if (n <= 0) return `比「客胜」宽松（${ahBetCondition(line, 'away')}也算赢盘）`;
+    return `比「客胜」门槛更高（要求${ahBetCondition(line, 'away')}，比客胜多净胜 ${n - 1} 球）`;
+}
 /** 市场隐含比分的 λ 反解口径说明 */
 function xgFitLabel(fit) {
     if (!fit || !fit.method || fit.method === '1x2') return '仅由 1x2 去水概率反解';
@@ -1090,15 +1118,30 @@ function renderHistoryVerdict(r, rec, compact) {
     html += `<div class="mb-h-lean">综合倾向：更看好 <strong>${h.teamTxt}</strong>　综合概率 ${pc(h.probOfLean)}（主胜 ${pc(h.pH)} / 平局 ${pc(h.pD)} / 客胜 ${pc(h.pA)}）${h.note ? `<div class="mb-h-note">依据：${h.note}。</div>` : ''}</div>`;
     html += `<div class="mb-h-why">${h.lines.map(t => `<div>· ${t}</div>`).join('')}<div>· 综合概率 = 历史模型概率为基础，用近 5 场场均积分和交锋胜负率做小幅修正（最多约 ±7 个百分点）。</div></div>`;
     if (rec) {
-        const c = rec.cands.find(x => x.market === '胜平负' && x.bet === h.leanName);
-        if (c) {
-            const best = rec.finalPick;
-            const who = c.source === 'my' ? '你机构' : '拉取';
-            let tail;
-            if (best && c === best) tail = '和①里相对最不亏的一注是同一注';
-            else if (best) tail = `比①里相对最不亏的「${best.market} · ${best.bet} @ ${best.odds.toFixed(2)}」（期望 ${pct(best.ev)}）期望更低`;
-            else tail = '';
-            html += `<div class="mb-h-link">对到${who}的 <strong>${c.bet} @ ${c.odds.toFixed(2)}</strong>：期望回报 ${pct(c.ev)}${tail ? `，${tail}` : ''}。历史综合评只说明「哪边更可能赢」，不改变赔率贵不贵——按历史评下注同样是小注、别加注。</div>`;
+        const best = rec.finalPick;
+        const tailOf = (c) => {
+            if (!best) return '';
+            if (c === best) return '，就是①里相对最不亏的一注';
+            return `，比①里相对最不亏的「${best.market} · ${best.bet} @ ${best.odds.toFixed(2)}」（期望 ${pct(best.ev)}）期望更低`;
+        };
+        const c12 = rec.cands.find(x => x.market === '胜平负' && x.bet === h.leanName);
+        if (c12) {
+            const who = c12.source === 'my' ? '你机构' : '拉取';
+            html += `<div class="mb-h-link">对到${who}的 <strong>${c12.bet} @ ${c12.odds.toFixed(2)}</strong>：期望回报 ${pct(c12.ev)}${tailOf(c12)}。历史综合评只说明「哪边更可能赢」，不改变赔率贵不贵——按历史评下注同样是小注、别加注。</div>`;
+        } else {
+            // 胜平负没填/未开售 → 把历史倾向对到让球盘：主队方向 → 主让球胜；客队方向 → 客让球胜；平 → 让球平
+            const ahs = rec.cands.filter(x => x.market === '让球盘' && x.line != null);
+            const side = h.lean === 'HOME' ? 'home' : h.lean === 'AWAY' ? 'away' : 'draw';
+            const alt = side === 'home' ? ahs.find(x => x.bet.startsWith('主 '))
+                : side === 'away' ? ahs.find(x => x.bet.startsWith('客 '))
+                : ahs.find(x => x.bet.startsWith('让球平'));
+            const why12 = rec.my12Missing ? '这场胜平负没填你机构赔率（按未开售/不下注处理）' : '这场没有可下注的胜平负';
+            if (alt) {
+                html += `<div class="mb-h-link">${why12} → 历史倾向对到你机构可下注的让球盘：<strong>${alt.bet} @ ${alt.odds.toFixed(2)}</strong>（${ahBetCondition(alt.line, side)}；模型概率 ${pc(alt.prob)}，期望回报 ${pct(alt.ev)}）${tailOf(alt)}。注意：${ahBetCompareText(alt.line, side)}——历史评只看好方向，不代表这个让球数划算。</div>`;
+            } else {
+                const dirTxt = side === 'draw' ? '让球平' : side === 'home' ? '主队方向（主让球胜）' : '客队方向（客让球胜）';
+                html += `<div class="mb-h-link">${why12}，${dirTxt}也没填你机构赔率，历史倾向暂时对不到你机构可下注的选项。</div>`;
+            }
         }
     }
     html += `</div>`;
@@ -1116,13 +1159,21 @@ function computeMyBookReco(r) {
         cands.push({ market, bet, prob, odds, fair: 1 / prob, ev: prob * odds - 1, source });
     };
 
-    // 胜平负：填了我机构赔率就用它，没填默认用拉取的市场赔率
+    // 我机构填了哪些玩法：填了哪个就只算哪个
     const hasMy12 = my.home != null;
-    const m12 = hasMy12 ? [my.home, my.draw, my.away] : (src.type === 'market' && src.odds ? src.odds : null);
-    if (m12) {
+    const hasMyAh = my.ahHome != null && my.ahAway != null;
+    const anyMy = hasMy12 || hasMyAh;
+    // 胜平负：填了我机构赔率就用它；一个机构赔率都没填时才拿拉取赔率做「参照」（自己跟自己比）；
+    // 填了别的玩法却没填胜平负 → 视为这场胜平负未开售/不下注，不列入候选（不拿拉取赔率顶替你机构可下注的选项）
+    if (hasMy12) {
         const names = ['主胜', '平局', '客胜'];
         const ps = [hp, dp, ap];
-        for (let i = 0; i < 3; i++) add('胜平负', names[i], ps[i], m12[i], hasMy12 ? 'my' : 'market');
+        const odds12 = [my.home, my.draw, my.away];
+        for (let i = 0; i < 3; i++) add('胜平负', names[i], ps[i], odds12[i], 'my');
+    } else if (!anyMy && src.type === 'market' && src.odds) {
+        const names12 = ['主胜', '平局', '客胜'];
+        const ps12 = [hp, dp, ap];
+        for (let i = 0; i < 3; i++) add('胜平负', names12[i], ps12[i], src.odds[i], 'market');
     }
 
     // 注：我所在机构只有胜平负和让球盘，没有大小球盘 → 下注建议只列这两类（拉取的大小球仍参与 λ 反解）
@@ -1130,11 +1181,12 @@ function computeMyBookReco(r) {
     // 有走盘（整数盘）时：EV = pH*(odds-1) - pA，公平赔率 = 1 + pA/pH；走盘概率单列
     const d = r.liveDetail;
     const pulledLine = d && d.live_ah_line != null ? d.live_ah_line : null;
-    const hasMyAh = my.ahHome != null && my.ahAway != null;
     const ahLine = my.ahLine != null ? my.ahLine : pulledLine;
     const lineTxt = ahLine != null ? fmtHandicap(ahLine) : '';
     let ahDrawHint = null;   // 体彩让球平没填赔率时，给一句概率/门槛提示
-    if (ahLine != null && (hasMyAh || pulledLine != null)) {
+    // 填了让球盘就只算你填的让球盘（体彩三项互斥）；只填了胜平负没填让球盘 → 让球盘视为未开售不列入；
+    // 一个机构赔率都没填 → 让球盘显示拉取市场亚盘（两项、走盘退款）作参照
+    if (ahLine != null && (hasMyAh || (!anyMy && pulledLine != null))) {
         const sameLine = pulledLine != null && Math.abs(ahLine - pulledLine) < 1e-9;
         if (hasMyAh) {
             // 你所在机构（体彩/竞彩）让球胜平负 = 整数让球 + 让球胜 / 让球平 / 让球负 三项互斥，没有走水退款：
@@ -1185,11 +1237,15 @@ function computeMyBookReco(r) {
     if (!cands.length) return null;
     const sorted = cands.slice().sort((x, y) => y.ev - x.ev);
     const positives = sorted.filter(c => c.ev > 0);
-    const hasMyOdds = my.home != null || my.ahHome != null;
+    const hasMyOdds = anyMy;
     // 最终下注建议：有正期望就选期望最高的；全负时也给一注——所有选项里相对最不亏的（优先用你填的机构赔率那一项）
     const mine = sorted.filter(c => c.source === 'my');
     const finalPick = positives.length ? positives[0] : (mine.length ? mine[0] : sorted[0]);
-    return { cands: sorted, positives, best: sorted[0], hasMyOdds, finalPick, ahDrawHint };
+    return {
+        cands: sorted, positives, best: sorted[0], hasMyOdds, finalPick, ahDrawHint,
+        my12Missing: hasMyAh && !hasMy12,   // 只填了让球盘 → 胜平负按未开售/不下注处理
+        ahMissing: hasMy12 && !hasMyAh,     // 只填了胜平负 → 让球盘按未开售/不下注处理
+    };
 }
 /** 大白话总结里的下注建议一句话 */
 function myBookSummaryText(r) {
@@ -1220,7 +1276,9 @@ function myBookSummaryText(r) {
     }
     // 全负也给出明确的两层最终建议：① 按赔率算相对最不亏的一注；② 不看赔率、按历史数据综合评
     const b = rec.finalPick;
-    return `${prefix}，没有正期望的注。① <strong>按赔率算</strong>（你机构赔率 vs 公平赔率）：如果这场一定要下一注，<strong>最终建议</strong>：${pickTxt(b)}（公平概率 ${(b.prob * 100).toFixed(1)}%，门槛 ${b.fair.toFixed(2)}，还差 ${(b.fair - b.odds).toFixed(2)}）——期望回报 ${pct(b.ev)}，所有选项里相对最不亏的一注，建议<strong>小注</strong>。② <strong>没有合适推荐，按历史数据综合评</strong>（两队近期成绩 + 过往交锋 + 模型）：${histLine}。`;
+    const missNote = rec.my12Missing ? '（这场胜平负没填你机构赔率，按未开售 / 不下注处理，只比让球盘）'
+        : rec.ahMissing ? '（这场让球盘没填你机构赔率，按未开售 / 不下注处理，只比胜平负）' : '';
+    return `${prefix}，没有正期望的注${missNote}。① <strong>按赔率算</strong>（你机构赔率 vs 公平赔率）：如果这场一定要下一注，<strong>最终建议</strong>：${pickTxt(b)}（公平概率 ${(b.prob * 100).toFixed(1)}%，门槛 ${b.fair.toFixed(2)}，还差 ${(b.fair - b.odds).toFixed(2)}）——期望回报 ${pct(b.ev)}，所有选项里相对最不亏的一注，建议<strong>小注</strong>。② <strong>没有合适推荐，按历史数据综合评</strong>（两队近期成绩 + 过往交锋 + 模型）：${histLine}。`;
 }
 /** 独立卡片：在你所在机构怎么下注（逐项公平概率 / 公平赔率 / 机构赔率 / 期望回报） */
 function renderMyBookCard(r) {
@@ -1280,6 +1338,10 @@ function renderMyBookCard(r) {
                 parts.push(`你机构比市场低：主胜 ${low(my.home, so[0])}、平局 ${low(my.draw, so[1])}、客胜 ${low(my.away, so[2])}`);
             }
         }
+        if (my.ahHome != null && my.ahAway != null && my.ahDraw != null) {
+            const ovAh = (1 / my.ahHome + 1 / my.ahDraw + 1 / my.ahAway - 1) * 100;
+            parts.push(`你填的让球盘三项赔率（主 / 让球平 / 客）抽水约 <strong>${ovAh.toFixed(1)}%</strong>，这个抽水下随便下一注，长期平均每 100 元亏约 <strong>${(ovAh / (100 + ovAh) * 100).toFixed(1)} 元</strong>`);
+        }
         const thr = (mk) => rec.cands.filter(c => c.market === mk)
             .map(c => {
                 const gap = c.source === 'my' ? `（你填 ${c.odds.toFixed(2)}，还差 ${(c.fair - c.odds).toFixed(2)}）` : '';
@@ -1291,6 +1353,8 @@ function renderMyBookCard(r) {
         if (tah) parts.push(`让球盘要划算：${tah}`);
         if (parts.length) html += `<div class="mb-why">💡 为什么都不划算：${parts.join('；')}。表中「公平赔率」就是门槛，你填的赔率每一项都低于/等于它，所以期望都是负的；抽水比市场高出太多时，除非机构某一边明显开高，否则很难出现正期望。</div>`;
     }
+    if (rec.my12Missing) html += `<div class="mb-missing">ℹ️ 胜平负没填你机构赔率 → 按「这场胜平负未开售 / 不下注」处理，<b>不列入候选</b>；上面大白话里那组市场胜平负赔率只是用来去水算概率，不是你机构能下注的赔率。只有你填了赔率的玩法才参与排名。</div>`;
+    if (rec.ahMissing) html += `<div class="mb-missing">ℹ️ 让球盘没填你机构赔率 → 按「这场让球盘未开售 / 不下注」处理，<b>不列入候选</b>；只填想下注的玩法即可。</div>`;
     if (rec.hasMyOdds && rec.ahDrawHint) {
         const h = rec.ahDrawHint;
         html += `<div class="mb-more">体彩让球平（${h.text}）你没填赔率：模型概率 ${(h.prob * 100).toFixed(1)}%、门槛 ${h.fair.toFixed(2)}，填上会一起参与排名。</div>`;
@@ -1310,7 +1374,7 @@ function renderMyBookCard(r) {
             ${tag}
         </div>`;
     }
-    html += `</div><div class="mb-foot">口径：概率用拉取的市场赔率去水结果（比零售机构更准，所以不拿你机构的赔率反推概率），你机构的赔率只用来算期望回报；期望回报 = 概率 × 赔率 − 1；让球盘（体彩/竞彩让球胜平负）是整数让球（+3~-3）+ 让球胜 / 让球平 / 让球负三项互斥，<strong>没有走水退款</strong>：例如主队 +1 时，让球胜 = 主队赢或平，让球平 = 主队正好输 1 球，让球负 = 主队输 2 球及以上；让球数下拉默认取离拉取盘口线最近的整数；让球平概率取自拟合比分分布（平手盘即平局概率；选到拉取的那条整数线时主/客按市场两项去水比例分摊非平部分）；让球平不填只是它不参与排名，不影响主/客；没填机构让球盘赔率时，表中让球盘显示的是拉取市场亚盘（两项、走盘退款）仅供参照。没填机构赔率时默认用拉取赔率本身计算。你所在机构只有胜平负和让球盘，所以这里只列这两类；大小球盘口仍参与比分反解。</div></div>`;
+    html += `</div><div class="mb-foot">口径：概率用拉取的市场赔率去水结果（比零售机构更准，所以不拿你机构的赔率反推概率），你机构的赔率只用来算期望回报；期望回报 = 概率 × 赔率 − 1；让球盘（体彩/竞彩让球胜平负）是整数让球（+3~-3）+ 让球胜 / 让球平 / 让球负三项互斥，<strong>没有走水退款</strong>：例如主队 +1 时，让球胜 = 主队赢或平，让球平 = 主队正好输 1 球，让球负 = 主队输 2 球及以上；让球数下拉默认取离拉取盘口线最近的整数；让球平概率取自拟合比分分布（平手盘即平局概率；选到拉取的那条整数线时主/客按市场两项去水比例分摊非平部分）；让球平不填只是它不参与排名，不影响主/客；只填了部分玩法的机构赔率时，没填的玩法按「未开售 / 不下注」处理、不列入候选（不拿拉取赔率顶替你机构能下注的选项）；一个机构赔率都没填时，表中才用拉取赔率本身作参照（自己跟自己比）。你所在机构只有胜平负和让球盘，所以这里只列这两类；大小球盘口仍参与比分反解。</div></div>`;
     return html;
 }
 /** 大白话总结：机构赔率 → 我的判断 → 大小球 → 亚盘 → 前五比分 → 我机构下注建议 */
