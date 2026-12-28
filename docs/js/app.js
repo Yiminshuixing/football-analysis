@@ -350,6 +350,12 @@ function fmtHandicap(line) {
     if (line == null) return '';
     return line > 0 ? `+${line}` : String(line);
 }
+/** 市场隐含比分的 λ 反解口径说明 */
+function xgFitLabel(fit) {
+    if (!fit || !fit.method || fit.method === '1x2') return '仅由 1x2 去水概率反解';
+    const parts = (fit.constraints || []).map(c => c.kind === 'ou' ? `大小球 ${c.line}` : `亚盘 主${fmtHandicap(c.line)}`);
+    return `由 1x2${parts.length ? ' + ' + parts.join(' + ') : ''} 联合反解`;
+}
 /** 列表行/结果卡共用的明细文字 */
 function formatDetailLine(m) {
     const parts = [];
@@ -749,8 +755,12 @@ function poissonPmfLocal(k, lambda) {
 /** 结果卡里的「实时盘口补充」：大小球 / 亚盘 / 正确比分（来自点选比赛后的单场接口拉取） */
 function renderLiveDetailCard(r) {
     const d = r.liveDetail;
+    const fit = r.poissonResult && r.poissonResult.xgFit;
+    const fitOf = (kind) => (fit && fit.constraints ? fit.constraints.find(c => c.kind === kind) : null);
+    const usedTxt = fit && fit.method && fit.method !== '1x2'
+        ? `<span class="ld-src">${xgFitLabel(fit)} · 已计入预测</span>` : '';
     const upd = d.live_detail_updated ? String(d.live_detail_updated).slice(5, 16).replace('T', ' ') + ' UTC' : '';
-    let html = `<div class="card live-detail-card"><div class="card-title">📡 实时盘口补充（大小球 / 亚盘 / 正确比分）</div>`;
+    let html = `<div class="card live-detail-card"><div class="card-title">📡 实时盘口补充（大小球 / 亚盘 / 正确比分）${usedTxt}</div>`;
     if (upd) html += `<div class="ld-upd">单场接口拉取 · 更新于 ${upd}</div>`;
 
     // 大小球
@@ -762,8 +772,11 @@ function renderLiveDetailCard(r) {
             ? r.poissonResult.homeXg + r.poissonResult.awayXg : null;
         // 只有 x.5 整数半线才没有走盘，才和模型概率直接对比
         const isHalfLine = Math.abs((Math.abs(line) % 1) - 0.5) < 1e-9;
+        const fou = fitOf('ou');
         let cmp = '';
-        if (lam != null && isHalfLine && line > 0) {
+        if (fou) {
+            cmp = `<div class="ld-note used">✅ 已参与 λ 联合反解：拟合后大 ${line} ${(fou.fitted * 100).toFixed(1)}% vs 市场 ${(fou.target * 100).toFixed(1)}%</div>`;
+        } else if (lam != null && isHalfLine && line > 0) {
             const k = Math.floor(line);   // 大 line = 总进球 >= k+1 = 1 - P(<= k)
             let pLe = 0;
             for (let i = 0; i <= k; i++) pLe += poissonPmfLocal(i, lam);
@@ -786,12 +799,14 @@ function renderLiveDetailCard(r) {
         const pH = ih / (ih + ia), pA = ia / (ih + ia);
         const lineTxt = fmtHandicap(d.live_ah_line);
         const quarter = Math.abs((Math.abs(d.live_ah_line) % 0.5) - 0.25) < 1e-9;
+        const fah = fitOf('ah');
         html += `<div class="ld-block">
             <div class="ld-title">📐 亚盘 主 ${lineTxt} <span class="ld-src">${d.live_ah_books}家${d.live_ah_src === 'pinnacle' ? ' · Pinnacle' : ' · 平均'}</span></div>
             <div class="ld-grid">
                 <div class="ld-cell"><div class="ld-label">主 ${lineTxt}</div><div class="ld-odds">${h.toFixed(2)}</div><div class="ld-prob">去水隐含 ${(pH * 100).toFixed(1)}%</div></div>
                 <div class="ld-cell"><div class="ld-label">客 ${fmtHandicap(-d.live_ah_line)}</div><div class="ld-odds">${a.toFixed(2)}</div><div class="ld-prob">去水隐含 ${(pA * 100).toFixed(1)}%</div></div>
             </div>
+            ${fah ? `<div class="ld-note used">✅ 已参与 λ 联合反解：拟合后主 ${lineTxt} 赢盘 ${(fah.fitted * 100).toFixed(1)}% vs 市场 ${(fah.target * 100).toFixed(1)}%</div>` : ''}
             ${quarter ? '<div class="ld-note">四分之一盘（可能赢半/输半），隐含概率为近似值</div>' : ''}
             ${d.live_ah_line === 0 ? '<div class="ld-note">平手盘（0）：打平退款</div>' : ''}
         </div>`;
@@ -802,7 +817,7 @@ function renderLiveDetailCard(r) {
         const modelMap = {};
         for (const s of (r.poissonResult && r.poissonResult.scoreProbabilities) || []) modelMap[`${s.home}:${s.away}`] = s.probability;
         html += `<div class="ld-block">
-            <div class="ld-title">🎯 正确比分 <span class="ld-src">${d.live_cs_books}家去水平均 · 前 ${Math.min(8, d.live_cs.length)} 个</span></div>
+            <div class="ld-title">🎯 正确比分 <span class="ld-src">${d.live_cs_books}家去水平均 · 前 ${Math.min(8, d.live_cs.length)} 个 · 仅对比，不参与 λ 反解</span></div>
             <div class="cs-grid">`;
         for (const s of d.live_cs.slice(0, 8)) {
             const key = `${s.h}:${s.a}`;
@@ -859,7 +874,7 @@ function renderResult(r) {
             <div><strong style="color:#95a5a6;font-size:1.1rem">${(d * 100).toFixed(1)}%</strong><br><small>平局</small></div>
             <div><strong style="color:#e74c3c;font-size:1.1rem">${(a * 100).toFixed(1)}%</strong><br><small>客胜</small></div>
         </div>
-        <div style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary)">${xgLabel}: ${r.hShort} ${r.poissonResult.homeXg} — ${r.aShort} ${r.poissonResult.awayXg}</div>
+        <div style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary)">${xgLabel}: ${r.hShort} ${r.poissonResult.homeXg} — ${r.aShort} ${r.poissonResult.awayXg}${r.poissonResult.xgFit && r.poissonResult.xgFit.method !== '1x2' ? `（${xgFitLabel(r.poissonResult.xgFit)}）` : ''}</div>
         <div style="font-size:0.85rem;color:var(--text-secondary)">联赛场均总进球: ${r.avg}</div>
     </div>`;
 
@@ -957,7 +972,7 @@ function renderResult(r) {
             </div>
         </div>
         <div style="margin-top:8px;font-size:0.8rem;color:var(--text-secondary)">模型融合（独立）: 主胜 ${((mr2.homeWinProb || 0) * 100).toFixed(1)}% / 平 ${((mr2.drawProb || 0) * 100).toFixed(1)}% / 客胜 ${((mr2.awayWinProb || 0) * 100).toFixed(1)}% | 权重: Poisson ${Math.round(r.modelWeights.poisson * 100)}% + Elo ${Math.round(r.modelWeights.elo * 100)}% | HFA=${lp.eloHomeAdv} | ρ=${lp.dixonColesRho} | T=${lp.temperature}</div>
-        ${src.type === 'market' ? `<div style="margin-top:4px;font-size:0.78rem;color:var(--text-secondary)">市场隐含比分：由 1x2 去水概率反解泊松参数（λ主=${r.poissonResult.homeXg}，λ客=${r.poissonResult.awayXg}，ρ=${lp.dixonColesRho}）</div>` : ''}
+        ${src.type === 'market' ? `<div style="margin-top:4px;font-size:0.78rem;color:var(--text-secondary)">市场隐含比分：${xgFitLabel(r.poissonResult.xgFit)}泊松参数（λ主=${r.poissonResult.homeXg}，λ客=${r.poissonResult.awayXg}，ρ=${lp.dixonColesRho}）</div>` : ''}
     </div></details>`;
 
     // 历史交锋

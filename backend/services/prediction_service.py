@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import Match, Prediction, Team, League, get_db_sync
 from backend.models.poisson import (
-    PoissonPredictor, market_from_extra, market_implied_poisson,
+    PoissonPredictor, market_from_extra, market_implied_poisson, market_constraints_from_extra,
 )
 from backend.models.elo import EloRating
 from backend.config import settings
@@ -123,7 +123,9 @@ class PredictionService:
         }
         final_poisson = poisson_result
         if market:
-            implied = market_implied_poisson(market["probs"], lp["dixon_coles_rho"])
+            # 若 extra_data 带同口径的大小球、亚盘赔率，联合约束 λ（只影响隐含 xG / 比分分布，胜平负仍用市场 1x2 去水概率）
+            constraints = market_constraints_from_extra(match.extra_data, market["source"])
+            implied = market_implied_poisson(market["probs"], lp["dixon_coles_rho"], constraints)
             home_win, draw, away_win = market["probs"]
             predicted_home = implied["predicted_home_score"]
             predicted_away = implied["predicted_away_score"]

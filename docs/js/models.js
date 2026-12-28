@@ -359,6 +359,123 @@ function buildScoreGrid(homeXg, awayXg, rho, maxGoals = 10) {
     return { homeWinProb: hw, drawProb: dr, awayWinProb: aw, predictedHomeScore: predH, predictedAwayScore: predA, scoreProbabilities: sortedScores };
 }
 
+/** 全量 Dixon-Coles 网格（不截断任何格子），用于联合约束拟合；返回归一化后的 Float64Array */
+function buildFullScoreGrid(homeXg, awayXg, rho, maxGoals = 10) {
+    const n = maxGoals + 1;
+    const g = new Float64Array(n * n);
+    let total = 0;
+    for (let h = 0; h <= maxGoals; h++) {
+        for (let a = 0; a <= maxGoals; a++) {
+            let p = poissonPMF(h, homeXg) * poissonPMF(a, awayXg);
+            if (h <= 1 && a <= 1) {
+                let tau;
+                if (h === 0 && a === 0) tau = 1 - homeXg * awayXg * rho;
+                else if (h === 0 && a === 1) tau = 1 + homeXg * rho;
+                else if (h === 1 && a === 0) tau = 1 + awayXg * rho;
+                else tau = 1 - rho;
+                tau = Math.max(tau, 0.01);
+                p *= tau;
+            }
+            g[h * n + a] = p;
+            total += p;
+        }
+    }
+    if (total > 0) for (let i = 0; i < g.length; i++) g[i] /= total;
+    return g;
+}
+
+/** 从全量网格汇总：胜平负概率 + 总进球数分布 */
+function summarizeFullGrid(g, maxGoals = 10) {
+    const n = maxGoals + 1;
+    const goals = new Float64Array(2 * maxGoals + 1);
+    let hw = 0, dr = 0, aw = 0;
+    for (let h = 0; h <= maxGoals; h++) {
+        for (let a = 0; a <= maxGoals; a++) {
+            const p = g[h * n + a];
+            if (h > a) hw += p; else if (h === a) dr += p; else aw += p;
+            goals[h + a] += p;
+        }
+    }
+    return { hw, dr, aw, goals };
+}
+
+/** 大小球：Over 在盘口线 line 上的「等效赢盘比例」（走盘算 0.5，四分之一盘拆两半取平均） */
+function overCoverProb(goals, line) {
+    const winAt = (l) => {
+        let win = 0;
+        for (let k = 0; k < goals.length; k++) {
+            if (k > l + 1e-9) win += goals[k];
+            else if (Math.abs(k - l) < 1e-9) win += 0.5 * goals[k];
+        }
+        return win;
+    };
+    const q = Math.round(line * 4);
+    if (Math.abs(q % 2) === 1) return 0.5 * (winAt(line - 0.25) + winAt(line + 0.25));
+    return winAt(line);
+}
+
+/** 亚盘：主队让球线 line（负=让球，正=受让）下的等效赢盘比例（走盘 0.5，四分之一盘拆两半） */
+function ahCoverProb(g, line, maxGoals = 10) {
+    const n = maxGoals + 1;
+    const one = (l) => {
+        let s = 0;
+        for (let h = 0; h <= maxGoals; h++) {
+            for (let a = 0; a <= maxGoals; a++) {
+                const d = h - a + l;
+                if (d > 1e-9) s += g[h * n + a];
+                else if (Math.abs(d) < 1e-9) s += 0.5 * g[h * n + a];
+            }
+        }
+        return s;
+    };
+    const q = Math.round(line * 4);
+    if (Math.abs(q % 2) === 1) return 0.5 * (one(line - 0.25) + one(line + 0.25));
+    return one(line);
+}
+
+/**
+ * 联合约束反解 (λ主, λ客)：1x2 两个概率 + 可选的大小球 / 亚盘约束，
+ * 用 Gauss-Newton 最小化加权残差平方和（2 个未知数、2~4 个方程）。
+ * targets: [{ kind: 'hw'|'draw'|'away'|'over'|'ah', target, weight, line? }]
+ */
+function fitXgJoint(targets, rho) {
+    let lh = 1.45, la = 1.15;
+    const eps = 1e-4;
+    const residuals = (x, y) => {
+        const g = buildFullScoreGrid(x, y, rho);
+        const s = summarizeFullGrid(g);
+        return targets.map(tg => {
+            let val;
+            if (tg.kind === 'hw') val = s.hw;
+            else if (tg.kind === 'draw') val = s.dr;
+            else if (tg.kind === 'away') val = s.aw;
+            else if (tg.kind === 'over') val = overCoverProb(s.goals, tg.line);
+            else val = ahCoverProb(g, tg.line);
+            return tg.weight * (val - tg.target);
+        });
+    };
+    for (let iter = 0; iter < 60; iter++) {
+        const r = residuals(lh, la);
+        const rh = residuals(lh + eps, la), ra = residuals(lh, la + eps);
+        let a00 = 0, a01 = 0, a11 = 0, b0 = 0, b1 = 0;
+        for (let i = 0; i < r.length; i++) {
+            const j0 = (rh[i] - r[i]) / eps, j1 = (ra[i] - r[i]) / eps;
+            a00 += j0 * j0; a01 += j0 * j1; a11 += j1 * j1;
+            b0 += j0 * r[i]; b1 += j1 * r[i];
+        }
+        const det = a00 * a11 - a01 * a01;
+        if (Math.abs(det) < 1e-14) break;
+        const d0 = (a11 * b0 - a01 * b1) / det;
+        const d1 = (-a01 * b0 + a00 * b1) / det;
+        const s0 = Math.max(-0.5, Math.min(0.5, d0));
+        const s1 = Math.max(-0.5, Math.min(0.5, d1));
+        lh = Math.min(Math.max(lh - s0, 0.08), 6.0);
+        la = Math.min(Math.max(la - s1, 0.08), 6.0);
+        if (Math.abs(s0) < 1e-7 && Math.abs(s1) < 1e-7) break;
+    }
+    return [lh, la];
+}
+
 /** 由市场 1x2 概率反解 (λ主, λ客)：2 个未知数、2 个独立方程，牛顿法数值求导 */
 function fitXgToProbs(target, rho) {
     let lh = 1.45, la = 1.15;
@@ -381,10 +498,80 @@ function fitXgToProbs(target, rho) {
     return [lh, la];
 }
 
-/** 市场隐含的泊松结果（概率直接用市场去水概率，比分分布用反解出的 λ 生成） */
-function marketImpliedResult(probs, rho) {
-    const [lh, la] = fitXgToProbs(probs, rho);
+/** 从比赛记录中提取与所选 1x2 来源对应的大小球 / 亚盘约束（去水后作为联合反解目标） */
+function marketConstraints(match, sourceKey) {
+    if (!match) return null;
+    const isLive = sourceKey === 'live_pin' || sourceKey === 'live_avg' || sourceKey === 'user';
+    const isClose = sourceKey === 'pin_c' || sourceKey === 'avg_c';
+    let ouLine, ouOver, ouUnder, ahLine, ahHome, ahAway;
+    if (isLive) {
+        ouLine = match.live_ou_line; ouOver = match.live_ou_over; ouUnder = match.live_ou_under;
+        ahLine = match.live_ah_line; ahHome = match.live_ah_home; ahAway = match.live_ah_away;
+    } else if (isClose) {
+        ouLine = 2.5; ouOver = match.ou_c_over; ouUnder = match.ou_c_under;
+        ahLine = match.ah_c_line; ahHome = match.ah_c_h; ahAway = match.ah_c_a;
+    } else {
+        ouLine = 2.5; ouOver = match.ou_over; ouUnder = match.ou_under;
+        ahLine = match.ah_line; ahHome = match.ah_h; ahAway = match.ah_a;
+    }
+    const fair2 = (x, y) => {
+        if (!(x > 1) || !(y > 1)) return null;
+        const ix = 1 / x, iy = 1 / y;
+        return ix / (ix + iy);
+    };
+    const out = {};
+    const pOver = fair2(ouOver, ouUnder);
+    if (pOver != null && Number.isFinite(ouLine) && ouLine > 0 && ouLine <= 6 && pOver > 0.02 && pOver < 0.98) {
+        out.over = { line: ouLine, prob: pOver, weight: 1 };
+    }
+    const pAH = fair2(ahHome, ahAway);
+    if (pAH != null && Number.isFinite(ahLine) && Math.abs(ahLine) <= 5 && pAH > 0.02 && pAH < 0.98) {
+        out.ah = { line: ahLine, prob: pAH, weight: 1 };
+    }
+    return (out.over || out.ah) ? out : null;
+}
+
+/**
+ * 市场隐含的泊松结果：胜平负概率直接用市场去水概率；
+ * 比分分布 / 隐含 xG 由 1x2（+ 可选大小球 / 亚盘约束）反解出的 λ 生成。
+ * constraints: { over: {line, prob, weight}, ah: {line, prob, weight} }，没有时退化为仅 1x2 反解
+ */
+function marketImpliedResult(probs, rho, constraints) {
+    const targets = [
+        { kind: 'hw', target: probs[0], weight: 1 },
+        { kind: 'draw', target: probs[1], weight: 1 },
+    ];
+    const used = [];
+    if (constraints && constraints.over) {
+        targets.push({ kind: 'over', line: constraints.over.line, target: constraints.over.prob, weight: constraints.over.weight || 1 });
+        used.push('ou');
+    }
+    if (constraints && constraints.ah) {
+        targets.push({ kind: 'ah', line: constraints.ah.line, target: constraints.ah.prob, weight: constraints.ah.weight || 1 });
+        used.push('ah');
+    }
+    let lh, la;
+    if (used.length) [lh, la] = fitXgJoint(targets, rho);
+    else [lh, la] = fitXgToProbs(probs, rho);
     const grid = buildScoreGrid(lh, la, rho);
+    // 拟合后各约束的达成情况（用全量网格评估，与拟合口径一致）
+    const full = buildFullScoreGrid(lh, la, rho);
+    const summary = summarizeFullGrid(full);
+    const fitConstraints = [];
+    if (constraints && constraints.over) {
+        fitConstraints.push({
+            kind: 'ou', line: constraints.over.line,
+            target: Math.round(constraints.over.prob * 10000) / 10000,
+            fitted: Math.round(overCoverProb(summary.goals, constraints.over.line) * 10000) / 10000,
+        });
+    }
+    if (constraints && constraints.ah) {
+        fitConstraints.push({
+            kind: 'ah', line: constraints.ah.line,
+            target: Math.round(constraints.ah.prob * 10000) / 10000,
+            fitted: Math.round(ahCoverProb(full, constraints.ah.line) * 10000) / 10000,
+        });
+    }
     return {
         homeWinProb: Math.round(probs[0] * 10000) / 10000,
         drawProb: Math.round(probs[1] * 10000) / 10000,
@@ -396,6 +583,10 @@ function marketImpliedResult(probs, rho) {
         xgMode: 'market',
         scoreProbabilities: grid.scoreProbabilities,
         model: 'market_implied_poisson',
+        xgFit: {
+            method: used.length ? `1x2+${used.join('+')}` : '1x2',
+            constraints: fitConstraints,
+        },
     };
 }
 
@@ -560,7 +751,9 @@ class PredictionService {
         let predictionSource;
         if (market) {
             finalProbs = market.probs.slice();
-            finalPoisson = marketImpliedResult(market.probs, rho);
+            // 若赛程/实时明细里带同口径的大小球、亚盘赔率，联合约束 λ（只影响隐含 xG / 比分分布，胜平负仍用市场 1x2 去水概率）
+            const constraints = marketConstraints(data.match, market.source);
+            finalPoisson = marketImpliedResult(market.probs, rho, constraints);
             predictionSource = {
                 type: 'market', key: market.source, label: market.label,
                 odds: market.odds, overround: Math.round(market.overround * 10000) / 10000,

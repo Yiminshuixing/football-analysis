@@ -118,10 +118,225 @@ def fit_xg_from_probs(target, rho: float):
     return float(lh), float(la)
 
 
-def market_implied_poisson(probs, rho: float) -> dict:
-    """市场隐含泊松结果：胜平负概率直接用市场去水概率，比分分布用反解出的 λ 生成"""
-    lh, la = fit_xg_from_probs(probs, rho)
+def _dc_full_grid(home_xg: float, away_xg: float, rho: float, max_goals: int = 10):
+    """全量 Dixon-Coles 网格（不截断任何格子），用于联合约束拟合；返回归一化后的二维列表"""
+    n = max_goals + 1
+    grid = [[0.0] * n for _ in range(n)]
+    total = 0.0
+    for hh in range(n):
+        ph = float(poisson.pmf(hh, home_xg))
+        for aa in range(n):
+            p = ph * float(poisson.pmf(aa, away_xg))
+            if hh <= 1 and aa <= 1:
+                if hh == 0 and aa == 0:
+                    tau = 1.0 - home_xg * away_xg * rho
+                elif hh == 0 and aa == 1:
+                    tau = 1.0 + home_xg * rho
+                elif hh == 1 and aa == 0:
+                    tau = 1.0 + away_xg * rho
+                else:
+                    tau = 1.0 - rho
+                p *= max(tau, 0.01)
+            grid[hh][aa] = p
+            total += p
+    if total > 0:
+        for hh in range(n):
+            for aa in range(n):
+                grid[hh][aa] /= total
+    return grid
+
+
+def _summarize_full_grid(grid, max_goals: int = 10):
+    """从全量网格汇总：胜平负概率 + 总进球数分布"""
+    n = max_goals + 1
+    goals = [0.0] * (2 * max_goals + 1)
+    hw = dr = aw = 0.0
+    for h in range(n):
+        for a in range(n):
+            p = grid[h][a]
+            if h > a:
+                hw += p
+            elif h == a:
+                dr += p
+            else:
+                aw += p
+            goals[h + a] += p
+    return hw, dr, aw, goals
+
+
+def _over_cover_prob(goals, line: float) -> float:
+    """大小球：Over 在盘口线 line 上的等效赢盘比例（走盘 0.5，四分之一盘拆两半）"""
+    def win_at(l):
+        w = 0.0
+        for k, p in enumerate(goals):
+            if k > l + 1e-9:
+                w += p
+            elif abs(k - l) < 1e-9:
+                w += 0.5 * p
+        return w
+    q = round(line * 4)
+    if abs(q % 2) == 1:
+        return 0.5 * (win_at(line - 0.25) + win_at(line + 0.25))
+    return win_at(line)
+
+
+def _ah_cover_prob(grid, line: float, max_goals: int = 10) -> float:
+    """亚盘：主队让球线 line（负=让球，正=受让）下的等效赢盘比例（走盘 0.5，四分之一盘拆两半）"""
+    n = max_goals + 1
+
+    def one(l):
+        s = 0.0
+        for h in range(n):
+            for a in range(n):
+                d = h - a + l
+                if d > 1e-9:
+                    s += grid[h][a]
+                elif abs(d) < 1e-9:
+                    s += 0.5 * grid[h][a]
+        return s
+    q = round(line * 4)
+    if abs(q % 2) == 1:
+        return 0.5 * (one(line - 0.25) + one(line + 0.25))
+    return one(line)
+
+
+def fit_xg_joint(targets, rho: float):
+    """联合约束反解 (λ主, λ客)：1x2 + 可选大小球/亚盘，Gauss-Newton 最小化加权残差平方和"""
+    lh, la = 1.45, 1.15
+    eps = 1e-4
+
+    def residuals(x, y):
+        grid = _dc_full_grid(x, y, rho)
+        hw, dr, aw, goals = _summarize_full_grid(grid)
+        out = []
+        for tg in targets:
+            kind = tg["kind"]
+            if kind == "hw":
+                val = hw
+            elif kind == "draw":
+                val = dr
+            elif kind == "away":
+                val = aw
+            elif kind == "over":
+                val = _over_cover_prob(goals, tg["line"])
+            else:
+                val = _ah_cover_prob(grid, tg["line"])
+            out.append(tg.get("weight", 1.0) * (val - tg["target"]))
+        return out
+
+    for _ in range(60):
+        r = residuals(lh, la)
+        rh = residuals(lh + eps, la)
+        ra = residuals(lh, la + eps)
+        a00 = a01 = a11 = b0 = b1 = 0.0
+        for i in range(len(r)):
+            j0 = (rh[i] - r[i]) / eps
+            j1 = (ra[i] - r[i]) / eps
+            a00 += j0 * j0
+            a01 += j0 * j1
+            a11 += j1 * j1
+            b0 += j0 * r[i]
+            b1 += j1 * r[i]
+        det = a00 * a11 - a01 * a01
+        if abs(det) < 1e-14:
+            break
+        d0 = (a11 * b0 - a01 * b1) / det
+        d1 = (-a01 * b0 + a00 * b1) / det
+        s0 = max(-0.5, min(0.5, d0))
+        s1 = max(-0.5, min(0.5, d1))
+        lh = float(min(max(lh - s0, 0.08), 6.0))
+        la = float(min(max(la - s1, 0.08), 6.0))
+        if abs(s0) < 1e-7 and abs(s1) < 1e-7:
+            break
+    return lh, la
+
+
+def market_constraints_from_extra(extra, source_key: str):
+    """从比赛 extra_data 中提取与所选 1x2 来源对应的大小球 / 亚盘约束（去水后作为联合反解目标）"""
+    if not extra:
+        return None
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except Exception:
+            return None
+    if not isinstance(extra, dict):
+        return None
+
+    def num(k):
+        try:
+            v = float(extra.get(k))
+            return v if math.isfinite(v) else None
+        except (TypeError, ValueError):
+            return None
+
+    def fair2(x, y):
+        if x is None or y is None or x <= 1 or y <= 1:
+            return None
+        ix, iy = 1.0 / x, 1.0 / y
+        return ix / (ix + iy)
+
+    is_live = source_key in ("live_pin", "live_avg", "user")
+    is_close = source_key in ("pin_c", "avg_c")
+    if is_live:
+        ou_line, ou_over, ou_under = num("live_ou_line"), num("live_ou_over"), num("live_ou_under")
+        ah_line, ah_home, ah_away = num("live_ah_line"), num("live_ah_home"), num("live_ah_away")
+    elif is_close:
+        ou_line, ou_over, ou_under = 2.5, num("ou_c_over"), num("ou_c_under")
+        ah_line, ah_home, ah_away = num("ah_c_line"), num("ah_c_h"), num("ah_c_a")
+    else:
+        ou_line, ou_over, ou_under = 2.5, num("ou_over"), num("ou_under")
+        ah_line, ah_home, ah_away = num("ah_line"), num("ah_h"), num("ah_a")
+
+    out = {}
+    p_over = fair2(ou_over, ou_under)
+    if p_over is not None and ou_line is not None and 0 < ou_line <= 6 and 0.02 < p_over < 0.98:
+        out["over"] = {"line": ou_line, "prob": p_over, "weight": 1.0}
+    p_ah = fair2(ah_home, ah_away)
+    if p_ah is not None and ah_line is not None and abs(ah_line) <= 5 and 0.02 < p_ah < 0.98:
+        out["ah"] = {"line": ah_line, "prob": p_ah, "weight": 1.0}
+    return out or None
+
+
+def market_implied_poisson(probs, rho: float, constraints=None) -> dict:
+    """市场隐含泊松结果：胜平负概率直接用市场去水概率，比分分布 / 隐含 xG 用反解出的 λ 生成。
+    constraints: {"over": {line, prob, weight}, "ah": {line, prob, weight}}，没有时退化为仅 1x2 反解
+    """
+    targets = [
+        {"kind": "hw", "target": probs[0], "weight": 1.0},
+        {"kind": "draw", "target": probs[1], "weight": 1.0},
+    ]
+    used = []
+    if constraints and constraints.get("over"):
+        c = constraints["over"]
+        targets.append({"kind": "over", "line": c["line"], "target": c["prob"], "weight": c.get("weight", 1.0)})
+        used.append("ou")
+    if constraints and constraints.get("ah"):
+        c = constraints["ah"]
+        targets.append({"kind": "ah", "line": c["line"], "target": c["prob"], "weight": c.get("weight", 1.0)})
+        used.append("ah")
+    if used:
+        lh, la = fit_xg_joint(targets, rho)
+    else:
+        lh, la = fit_xg_from_probs(probs, rho)
     _, _, _, best, top = _dc_grid(lh, la, rho)
+    full = _dc_full_grid(lh, la, rho)
+    _, _, _, goals = _summarize_full_grid(full)
+    fit_constraints = []
+    if constraints and constraints.get("over"):
+        c = constraints["over"]
+        fit_constraints.append({
+            "kind": "ou", "line": c["line"],
+            "target": round(float(c["prob"]), 4),
+            "fitted": round(float(_over_cover_prob(goals, c["line"])), 4),
+        })
+    if constraints and constraints.get("ah"):
+        c = constraints["ah"]
+        fit_constraints.append({
+            "kind": "ah", "line": c["line"],
+            "target": round(float(c["prob"]), 4),
+            "fitted": round(float(_ah_cover_prob(full, c["line"])), 4),
+        })
     return {
         "home_win_prob": round(probs[0], 4),
         "draw_prob": round(probs[1], 4),
@@ -135,6 +350,10 @@ def market_implied_poisson(probs, rho: float) -> dict:
             {"home": int(hh), "away": int(aa), "probability": round(float(p), 4)} for (hh, aa), p in top
         ],
         "model": "market_implied_poisson",
+        "xg_fit": {
+            "method": ("1x2+" + "+".join(used)) if used else "1x2",
+            "constraints": fit_constraints,
+        },
     }
 
 

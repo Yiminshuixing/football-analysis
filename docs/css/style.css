@@ -204,6 +204,7 @@ body {
 .ld-odds { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ld-prob { font-size: 0.75rem; color: var(--text-secondary); }
 .ld-note { font-size: 0.75rem; color: var(--text-secondary); margin-top: 5px; line-height: 1.5; }
+.ld-note.used { color: #137333; font-weight: 500; }
 .cs-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .cs-cell { background: var(--bg); border-radius: var(--radius-sm); padding: 6px 4px; text-align: center; }
 .cs-score { font-weight: 700; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
