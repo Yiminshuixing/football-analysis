@@ -196,6 +196,49 @@ async function ensureOddsAliases() {
     return state.oddsAliases;
 }
 
+function clearFetchedOdds() {
+    const box = document.getElementById('oddsFetched');
+    if (!box) return;
+    box.innerHTML = '';
+    box.style.display = 'none';
+}
+/** 把本次按钮抓到的比赛逐场列出来：对阵 / 开赛时间 / 主平客赔率 / 来源与庄家数 */
+function renderFetchedOdds(items, skipped) {
+    const box = document.getElementById('oddsFetched');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!items || !items.length) { box.style.display = 'none'; return; }
+    items.sort((a, b) => (parseUtcMs(a.match.utc_date) || 0) - (parseUtcMs(b.match.utc_date) || 0));
+    const title = document.createElement('div');
+    title.className = 'odds-fetched-title';
+    title.textContent = `本次抓到的比赛（${items.length} 场${skipped ? `，另有 ${skipped} 场未匹配` : ''}）`;
+    box.appendChild(title);
+    for (const { match: m, rec } of items) {
+        const usePin = rec.live_pin_h != null;
+        const h = usePin ? rec.live_pin_h : rec.live_avg_h;
+        const d = usePin ? rec.live_pin_d : rec.live_avg_d;
+        const a = usePin ? rec.live_pin_a : rec.live_avg_a;
+        if (![h, d, a].every(x => typeof x === 'number' && isFinite(x))) continue;
+        const row = document.createElement('div');
+        row.className = 'odds-fetched-item';
+        const teams = document.createElement('span');
+        teams.className = 'of-teams';
+        teams.textContent = `${teamShort(m.home_team_id)} vs ${teamShort(m.away_team_id)}`;
+        const time = document.createElement('span');
+        time.className = 'of-time';
+        time.textContent = fmtShortTime(m.utc_date);
+        const odds = document.createElement('span');
+        odds.className = 'of-odds';
+        odds.textContent = `${h.toFixed(2)} / ${d.toFixed(2)} / ${a.toFixed(2)}`;
+        const src = document.createElement('span');
+        src.className = 'of-src';
+        const books = rec.live_books ? ` · ${rec.live_books}家` : '';
+        src.textContent = usePin ? `Pinnacle${books}` : `平均${books}`;
+        row.append(teams, time, odds, src);
+        box.appendChild(row);
+    }
+    box.style.display = 'block';
+}
 /** 按钮：抓取当前联赛未开赛比赛的实时赔率（1 credit/次），写入当前页面内存（不存浏览器） */
 async function fetchLiveOdds() {
     const leagueId = state.currentLeagueId;
@@ -209,6 +252,7 @@ async function fetchLiveOdds() {
 
     const btn = document.getElementById('fetchOddsBtn');
     if (btn) btn.disabled = true;
+    clearFetchedOdds();
     setOddsStatus('⏳ 正在抓取未开赛赔率...');
     try {
         const url = `${ODDS_API.BASE}/${meta.sport}/odds/?apiKey=${encodeURIComponent(key)}&regions=eu&markets=h2h&oddsFormat=decimal`;
@@ -228,6 +272,7 @@ async function fetchLiveOdds() {
         const upcoming = state.currentMatches.filter(m => m.status !== 'FINISHED');
 
         const oddsById = {};
+        const fetched = [];
         let matched = 0, skipped = 0;
         for (const ev of events || []) {
             const hc = resolveOddsTeam(aliasMap, ev.home_team || '', ourNames);
@@ -245,10 +290,12 @@ async function fetchLiveOdds() {
             const rec = extractLiveOdds(ev);
             if (!rec) { skipped++; continue; }
             oddsById[best.id] = rec;
+            fetched.push({ match: best, rec });
             matched++;
         }
 
         for (const m of upcoming) if (oddsById[m.id]) Object.assign(m, oddsById[m.id]);
+        renderFetchedOdds(fetched, skipped);
 
         const parts = [`✅ 已更新 ${matched} 场未开赛赔率（${fmtShortTime(new Date().toISOString())}，仅当前页面）`];
         if (skipped) parts.push(`${skipped} 场未匹配`);
@@ -311,6 +358,7 @@ async function onLeagueChange() {
     document.getElementById('result').style.display = 'none';
     const toolbar = document.getElementById('oddsToolbar');
     if (toolbar) toolbar.style.display = 'none';
+    clearFetchedOdds();
     state.homeTeam = state.awayTeam = null;
     document.getElementById('predictBtn').disabled = true;
 
