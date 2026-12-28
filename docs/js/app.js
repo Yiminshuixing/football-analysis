@@ -355,6 +355,16 @@ function fmtHandicap(line) {
     if (line == null) return '';
     return line > 0 ? `+${line}` : String(line);
 }
+/** 是否是整数让球线（只有整数盘才有「让球平」，半/四分之一盘没有） */
+function isIntegerLine(line) {
+    return typeof line === 'number' && isFinite(line) && Math.abs(line - Math.round(line)) < 1e-9;
+}
+/** 让球平对应的事件：主队视角 line 下，让球后打平 = 主队正好净胜/净负若干球 */
+function ahDrawEventText(line) {
+    const margin = -line;   // 主队净胜球
+    if (Math.abs(margin) < 1e-9) return '即平局';
+    return margin > 0 ? `主队正好净胜 ${margin} 球` : `主队正好净负 ${-margin} 球`;
+}
 /** 市场隐含比分的 λ 反解口径说明 */
 function xgFitLabel(fit) {
     if (!fit || !fit.method || fit.method === '1x2') return '仅由 1x2 去水概率反解';
@@ -674,7 +684,7 @@ function clearOddsInputs() {
 const MY_AH_LINES = [-3, -2, -1, 0, 1, 2, 3];
 /** 清空「我所在机构赔率」输入框（换比赛 / 手动改队时避免残留上一场价格） */
 function clearMyOdds() {
-    for (const id of ['myOddsHome', 'myOddsDraw', 'myOddsAway', 'myAhHome', 'myAhAway']) {
+    for (const id of ['myOddsHome', 'myOddsDraw', 'myOddsAway', 'myAhHome', 'myAhAway', 'myAhDraw']) {
         const el = document.getElementById(id);
         if (el) el.value = '';
     }
@@ -689,17 +699,24 @@ function currentMyAhLine() {
     const v = sel && typeof sel.value === 'string' ? parseFloat(sel.value) : NaN;
     return isFinite(v) ? v : 0;
 }
-/** 按当前选中的让球数刷新让球盘两个输入框的标签 */
+/** 按当前选中的让球数刷新让球盘三个输入框的标签；整数盘显示「让球平」，半盘/四分之一盘隐藏 */
 function updateMyAhLabels() {
     const line = currentMyAhLine();
     const a = document.getElementById('myAhHomeLabel');
     const b = document.getElementById('myAhAwayLabel');
     if (a) a.textContent = `我机构 · 让球盘 主${fmtHandicap(line)}`;
     if (b) b.textContent = `我机构 · 让球盘 客${fmtHandicap(-line)}`;
+    const showDraw = isIntegerLine(line);
+    const dl = document.getElementById('myAhDrawLabel');
+    if (dl) dl.textContent = `我机构 · 让球平（${ahDrawEventText(line)}）`;
+    const dg = document.getElementById('myAhDrawGroup');
+    if (dg) dg.style.display = showDraw ? '' : 'none';
+    const g = document.getElementById('myAhGroup');
+    if (g) g.style.gridTemplateColumns = showDraw ? '1fr 1fr 1fr' : '1fr 1fr';
 }
 /** 切换让球数：清空让球盘两个赔率（避免拿上一条线的赔率来算），并刷新标签 */
 function onMyAhLineChange() {
-    for (const id of ['myAhHome', 'myAhAway']) {
+    for (const id of ['myAhHome', 'myAhAway', 'myAhDraw']) {
         const el = document.getElementById(id);
         if (el) el.value = '';
     }
@@ -743,15 +760,26 @@ function readMyOdds() {
     };
     const g12 = group(['myOddsHome', 'myOddsDraw', 'myOddsAway'], '我机构胜平负');
     if (g12.error) return { error: g12.error };
-    const gah = group(['myAhHome', 'myAhAway'], '我机构让球盘');
-    if (gah.error) return { error: gah.error };
+    // 让球盘：主/客两项要么都填要么都留空；让球平（仅整数盘）为选填，填了按三项互斥计算
+    const ahLine = currentMyAhLine();
+    const drawApplicable = isIntegerLine(ahLine);
+    const ahHome = num('myAhHome'), ahAway = num('myAhAway');
+    const ahDrawVal = drawApplicable ? num('myAhDraw') : null;
+    const ahFilled = [ahHome, ahAway].filter(v => v != null).length;
+    let ah = null;
+    if (ahFilled > 0 || ahDrawVal != null) {
+        if (ahFilled < 2 || !(ahHome > 1) || !(ahAway > 1)) return { error: '我机构让球盘赔率要么都填（>1），要么都留空' };
+        if (ahDrawVal != null && !(ahDrawVal > 1)) return { error: '我机构让球平赔率要大于 1（不填可留空）' };
+        ah = { line: ahLine, home: ahHome, away: ahAway, draw: ahDrawVal };
+    }
     return {
         home: g12.vals ? g12.vals[0] : null,
         draw: g12.vals ? g12.vals[1] : null,
         away: g12.vals ? g12.vals[2] : null,
-        ahLine: gah.vals ? currentMyAhLine() : null,
-        ahHome: gah.vals ? gah.vals[0] : null,
-        ahAway: gah.vals ? gah.vals[1] : null,
+        ahLine: ah ? ah.line : null,
+        ahHome: ah ? ah.home : null,
+        ahAway: ah ? ah.away : null,
+        ahDraw: ah ? ah.draw : null,
     };
 }
 function initInputs() {
@@ -981,24 +1009,55 @@ function computeMyBookReco(r) {
     const pulledLine = d && d.live_ah_line != null ? d.live_ah_line : null;
     const hasMyAh = my.ahHome != null && my.ahAway != null;
     const ahLine = my.ahLine != null ? my.ahLine : pulledLine;
+    const myAhDraw = (hasMyAh && my.ahDraw != null && isIntegerLine(ahLine)) ? my.ahDraw : null;
     if (ahLine != null && (hasMyAh || pulledLine != null)) {
         const sameLine = pulledLine != null && Math.abs(ahLine - pulledLine) < 1e-9;
-        let pH, pA, pPush = 0;
-        if (sameLine) {
-            const ih = 1 / d.live_ah_home, ia = 1 / d.live_ah_away;
-            pH = ih / (ih + ia); pA = ia / (ih + ia);
-        } else {
-            const pr = r.poissonResult || {};
-            const rho = (r.leagueParams && r.leagueParams.dixonColesRho != null) ? r.leagueParams.dixonColesRho : -0.2;
-            const res = ahProbsFromXg(pr.homeXg, pr.awayXg, rho, ahLine);
-            pH = res.pH; pA = res.pA; pPush = res.pPush;
-        }
-        const oH = hasMyAh ? my.ahHome : (sameLine ? d.live_ah_home : null);
-        const oA = hasMyAh ? my.ahAway : (sameLine ? d.live_ah_away : null);
-        const src = hasMyAh ? 'my' : 'market';
         const lineTxt = fmtHandicap(ahLine);
-        if (oH > 1 && pH > 0) cands.push({ market: '让球盘', bet: `主 ${lineTxt}`, prob: pH, push: pPush, odds: oH, fair: 1 + pA / pH, ev: pH * (oH - 1) - pA, source: src, line: ahLine, modelProbs: !sameLine });
-        if (oA > 1 && pA > 0) cands.push({ market: '让球盘', bet: `客 ${fmtHandicap(-ahLine)}`, prob: pA, push: pPush, odds: oA, fair: 1 + pH / pA, ev: pA * (oA - 1) - pH, source: src, line: ahLine, modelProbs: !sameLine });
+        if (myAhDraw != null) {
+            // 机构让球盘含「让球平」→ 按 让球胜 / 让球平 / 让球负 三项互斥计算（无走盘退款）
+            let pW, pD, pL;
+            if (Math.abs(ahLine) < 1e-9) {
+                // 平手盘的「让球平」就是平局，直接用胜平负概率
+                pW = hp; pD = dp; pL = ap;
+            } else {
+                const pr = r.poissonResult || {};
+                const rho = (r.leagueParams && r.leagueParams.dixonColesRho != null) ? r.leagueParams.dixonColesRho : -0.2;
+                const res = ahProbsFromXg(pr.homeXg, pr.awayXg, rho, ahLine);   // pH+pA+pPush=1（整数线）
+                if (sameLine) {
+                    // 让球胜/平/负三项里，让球平概率取自拟合比分分布；主/客按市场两项去水比例分摊剩余概率
+                    const ih = 1 / d.live_ah_home, ia = 1 / d.live_ah_away;
+                    const condH = ih / (ih + ia), condA = ia / (ih + ia);
+                    pD = res.pPush;
+                    pW = condH * (1 - pD);
+                    pL = condA * (1 - pD);
+                } else {
+                    pW = res.pH; pD = res.pPush; pL = res.pA;
+                }
+            }
+            const oW = hasMyAh ? my.ahHome : (sameLine ? d.live_ah_home : null);
+            const oL = hasMyAh ? my.ahAway : (sameLine ? d.live_ah_away : null);
+            const src = hasMyAh ? 'my' : 'market';
+            if (oW > 1 && pW > 0) cands.push({ market: '让球盘', bet: `主 ${lineTxt}`, prob: pW, push: 0, odds: oW, fair: 1 / pW, ev: pW * oW - 1, source: src, line: ahLine, modelProbs: true, threeWay: true });
+            if (pD > 0) cands.push({ market: '让球盘', bet: `让球平（${ahDrawEventText(ahLine)}）`, prob: pD, push: 0, odds: myAhDraw, fair: 1 / pD, ev: pD * myAhDraw - 1, source: 'my', line: ahLine, modelProbs: true, threeWay: true });
+            if (oL > 1 && pL > 0) cands.push({ market: '让球盘', bet: `客 ${fmtHandicap(-ahLine)}`, prob: pL, push: 0, odds: oL, fair: 1 / pL, ev: pL * oL - 1, source: src, line: ahLine, modelProbs: true, threeWay: true });
+        } else {
+            // 两项亚盘（走盘退款）：选拉取盘口线用市场去水概率，换线用拟合比分分布推算
+            let pH, pA, pPush = 0;
+            if (sameLine) {
+                const ih = 1 / d.live_ah_home, ia = 1 / d.live_ah_away;
+                pH = ih / (ih + ia); pA = ia / (ih + ia);
+            } else {
+                const pr = r.poissonResult || {};
+                const rho = (r.leagueParams && r.leagueParams.dixonColesRho != null) ? r.leagueParams.dixonColesRho : -0.2;
+                const res = ahProbsFromXg(pr.homeXg, pr.awayXg, rho, ahLine);
+                pH = res.pH; pA = res.pA; pPush = res.pPush;
+            }
+            const oH = hasMyAh ? my.ahHome : (sameLine ? d.live_ah_home : null);
+            const oA = hasMyAh ? my.ahAway : (sameLine ? d.live_ah_away : null);
+            const src = hasMyAh ? 'my' : 'market';
+            if (oH > 1 && pH > 0) cands.push({ market: '让球盘', bet: `主 ${lineTxt}`, prob: pH, push: pPush, odds: oH, fair: 1 + pA / pH, ev: pH * (oH - 1) - pA, source: src, line: ahLine, modelProbs: !sameLine });
+            if (oA > 1 && pA > 0) cands.push({ market: '让球盘', bet: `客 ${fmtHandicap(-ahLine)}`, prob: pA, push: pPush, odds: oA, fair: 1 + pH / pA, ev: pA * (oA - 1) - pH, source: src, line: ahLine, modelProbs: !sameLine });
+        }
     }
 
     if (!cands.length) return null;
@@ -1062,7 +1121,7 @@ function renderMyBookCard(r) {
             ${tag}
         </div>`;
     }
-    html += `</div><div class="mb-foot">口径：概率用拉取的市场赔率去水结果（比零售机构更准，所以不拿你机构的赔率反推概率），你机构的赔率只用来算期望回报；期望回报 = 概率 × 赔率 − 1；让球盘可在上方自选让球数（+3~-3），选拉取盘口线时用市场去水概率，换线时用拟合的比分分布推算该线赢盘概率；整数盘可能有走盘（退款），走盘概率单列，期望回报已扣除走盘；没填机构赔率时默认用拉取赔率本身计算。你所在机构只有胜平负和让球盘，所以这里只列这两类；大小球盘口仍参与比分反解。</div></div>`;
+    html += `</div><div class="mb-foot">口径：概率用拉取的市场赔率去水结果（比零售机构更准，所以不拿你机构的赔率反推概率），你机构的赔率只用来算期望回报；期望回报 = 概率 × 赔率 − 1；让球盘可在上方自选让球数（+3~-3），选拉取盘口线时用市场去水概率，换线时用拟合的比分分布推算；整数盘可再填「让球平」→ 按让球胜 / 让球平 / 让球负三项互斥计算（不再有走盘退款；让球平概率取自拟合比分分布，平手盘直接用平局概率），不填让球平则按两项亚盘（整数盘走盘退款、走盘概率单列，期望回报已扣除走盘）计算；没填机构赔率时默认用拉取赔率本身计算。你所在机构只有胜平负和让球盘，所以这里只列这两类；大小球盘口仍参与比分反解。</div></div>`;
     return html;
 }
 /** 大白话总结：机构赔率 → 我的判断 → 大小球 → 亚盘 → 前五比分 → 我机构下注建议 */
