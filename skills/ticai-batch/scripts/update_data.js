@@ -38,13 +38,18 @@ const SMALL_FILES = [
 
 function log(...a) { console.log(...a); }
 
-function httpGet(url, timeoutMs = 25000, depth = 0) {
+function httpGetCurl(url, timeoutSec) {
+    // 兜底：https.get 不读取 HTTPS_PROXY；检测到代理/直连失败时用系统 curl（若存在）
+    return execFileSync('curl', ['-sSL', '--max-time', String(timeoutSec), url],
+        { maxBuffer: 64 * 1024 * 1024, timeout: (timeoutSec + 5) * 1000 });
+}
+function httpGetDirect(url, timeoutMs = 60000, depth = 0) {
     return new Promise((resolve, reject) => {
         const req = https.get(url, { timeout: timeoutMs, headers: { 'User-Agent': 'ticai-batch-skill' } }, (res) => {
             if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && depth < 5) {
                 res.resume();
                 const next = new URL(res.headers.location, url).toString();
-                resolve(httpGet(next, timeoutMs, depth + 1));
+                resolve(httpGetDirect(next, timeoutMs, depth + 1));
                 return;
             }
             if (res.statusCode !== 200) {
@@ -61,6 +66,17 @@ function httpGet(url, timeoutMs = 25000, depth = 0) {
     });
 }
 
+async function httpGet(url, timeoutMs = 60000) {
+    const hasProxy = !!(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || process.env.ALL_PROXY || process.env.all_proxy);
+    if (hasProxy) {
+        try { return httpGetCurl(url, Math.ceil(timeoutMs / 1000)); } catch (e) { /* 再试直连 */ }
+    }
+    try { return await httpGetDirect(url, timeoutMs); }
+    catch (e) {
+        try { return httpGetCurl(url, Math.ceil(timeoutMs / 1000)); }
+        catch (e2) { throw e; }
+    }
+}
 async function fetchFromMirrors(relPath, tries = MIRRORS.length) {
     let lastErr;
     for (let i = 0; i < tries && i < MIRRORS.length; i++) {

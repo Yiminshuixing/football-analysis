@@ -232,12 +232,32 @@ function findFixture(item) {
 }
 
 // ===================== 单场明细（大小球/亚盘/比分盘）拉取 =====================
-function httpGet(url, timeoutMs = 25000, depth = 0) {
+function httpGetCurl(url, timeoutSec) {
+    // 兜底：https.get 不读取 HTTPS_PROXY 环境变量；检测到代理或直连失败时用系统 curl（若存在）
+    let out;
+    try {
+        out = execFileSync('curl', ['-sSL', '--max-time', String(timeoutSec), '-w', '\n%{http_code}', url],
+            { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: (timeoutSec + 5) * 1000 });
+    } catch (e) {
+        throw new Error('curl 兜底也失败：' + (e && e.message ? e.message : e));
+    }
+    const nl = out.lastIndexOf('\n');
+    const code = parseInt(out.slice(nl + 1).trim(), 10);
+    const body = out.slice(0, nl);
+    if (code !== 200) {
+        let msg = `HTTP ${code}`;
+        if (code === 401 || code === 403) msg = 'API key 无效/已失效';
+        else if (code === 429) msg = '本月免费额度已用完（HTTP 429）';
+        throw new Error(msg);
+    }
+    try { return JSON.parse(body); } catch (e) { throw new Error('返回不是 JSON'); }
+}
+function httpGetDirect(url, timeoutMs = 25000, depth = 0) {
     return new Promise((resolve, reject) => {
         const req = https.get(url, { timeout: timeoutMs, headers: { 'User-Agent': 'ticai-batch-skill' } }, (res) => {
             if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && depth < 5) {
                 res.resume();
-                resolve(httpGet(new URL(res.headers.location, url).toString(), timeoutMs, depth + 1));
+                resolve(httpGetDirect(new URL(res.headers.location, url).toString(), timeoutMs, depth + 1));
                 return;
             }
             const chunks = [];
@@ -258,6 +278,18 @@ function httpGet(url, timeoutMs = 25000, depth = 0) {
         req.on('timeout', () => req.destroy(new Error('请求超时')));
         req.on('error', reject);
     });
+}
+async function httpGet(url, timeoutMs = 25000) {
+    const hasProxy = !!(process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || process.env.ALL_PROXY || process.env.all_proxy);
+    if (hasProxy) {
+        // 有代理时 https.get 不会走代理，直接用 curl（读 HTTPS_PROXY）
+        try { return httpGetCurl(url, Math.ceil(timeoutMs / 1000)); } catch (e) { /* 再试直连 */ }
+    }
+    try { return await httpGetDirect(url, timeoutMs); }
+    catch (e) {
+        try { return httpGetCurl(url, Math.ceil(timeoutMs / 1000)); }
+        catch (e2) { throw e; }
+    }
 }
 let detailCache = {};
 try { detailCache = fs.existsSync(CACHE_FILE) ? readJson(CACHE_FILE) : {}; } catch (e) { detailCache = {}; }
