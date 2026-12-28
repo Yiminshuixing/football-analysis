@@ -221,7 +221,7 @@ function renderFetchedOdds(items, skipped) {
         if (![h, d, a].every(x => typeof x === 'number' && isFinite(x))) continue;
         const row = document.createElement('div');
         row.className = 'odds-fetched-item';
-        row.onclick = () => pickTeamsFromList(m, row);
+        row.onclick = () => pickTeamsFromList(m, rec, row);
         const teams = document.createElement('span');
         teams.className = 'of-teams';
         teams.textContent = `${teamShort(m.home_team_id)} vs ${teamShort(m.away_team_id)}`;
@@ -240,8 +240,8 @@ function renderFetchedOdds(items, skipped) {
     }
     box.style.display = 'block';
 }
-/** 点击抓赔率列表里的一场：自动填入下方主队/客队并启用预测按钮 */
-function pickTeamsFromList(m, row) {
+/** 点击抓赔率列表里的一场：自动填入下方主队/客队与主平客赔率并启用预测按钮 */
+function pickTeamsFromList(m, rec, row) {
     const mk = (tid) => {
         const t = state.teamsById[tid];
         if (!t) return null;
@@ -256,6 +256,17 @@ function pickTeamsFromList(m, row) {
     const ai = document.getElementById('awayInput');
     if (hi) hi.value = ht.display || ht.name;
     if (ai) ai.value = at.display || at.name;
+    // 同步填入该场的赔率（优先 Pinnacle，否则平均），与列表展示一致
+    if (rec) {
+        const usePin = rec.live_pin_h != null;
+        const oh = usePin ? rec.live_pin_h : rec.live_avg_h;
+        const od = usePin ? rec.live_pin_d : rec.live_avg_d;
+        const oa = usePin ? rec.live_pin_a : rec.live_avg_a;
+        if ([oh, od, oa].every(x => typeof x === 'number' && isFinite(x))) {
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v.toFixed(2); };
+            setVal('oddsHome', oh); setVal('oddsDraw', od); setVal('oddsAway', oa);
+        }
+    }
     const hs = document.getElementById('homeSuggestions');
     const as = document.getElementById('awaySuggestions');
     if (hs && hs.classList) hs.classList.remove('show');
@@ -471,9 +482,16 @@ function setupTeamInput(inputId, sugId, onSelect) {
     input.addEventListener('focus', () => { if (sug.querySelector('.suggestion-item')) sug.classList.add('show'); });
 }
 
+function clearOddsInputs() {
+    for (const id of ['oddsHome', 'oddsDraw', 'oddsAway']) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    }
+}
 function initInputs() {
-    setupTeamInput('homeInput', 'homeSuggestions', (t) => { state.homeTeam = t; updateBtn(); });
-    setupTeamInput('awayInput', 'awaySuggestions', (t) => { state.awayTeam = t; updateBtn(); });
+    // 手动改球队时清掉旧赔率，避免残留上一场点击带进来的赔率
+    setupTeamInput('homeInput', 'homeSuggestions', (t) => { if (t !== state.homeTeam) clearOddsInputs(); state.homeTeam = t; updateBtn(); });
+    setupTeamInput('awayInput', 'awaySuggestions', (t) => { if (t !== state.awayTeam) clearOddsInputs(); state.awayTeam = t; updateBtn(); });
 }
 function updateBtn() {
     document.getElementById('predictBtn').disabled = !(state.homeTeam && state.awayTeam && state.homeTeam.id !== state.awayTeam.id);
