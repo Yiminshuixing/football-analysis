@@ -4,7 +4,7 @@
 const CONFIG = {
     DATA_PATH: 'data',
     CACHE_TTL: 6 * 60 * 60 * 1000,
-    CACHE_VERSION: 'v6-live-odds',
+    CACHE_VERSION: 'v7-portugal',
 };
 
 // The Odds API（免费层，按需点击「抓取本联赛未开赛赔率」才消耗额度：每联赛 1 credit）
@@ -69,13 +69,15 @@ function cacheSet(key, data) {
 }
 
 // ====== 数据加载 ======
-async function fetchJSON(url) {
-    const cached = cacheGet(url);
-    if (cached) return cached;
+async function fetchJSON(url, forceFresh) {
+    if (!forceFresh) {
+        const cached = cacheGet(url);
+        if (cached) return cached;
+    }
     const resp = await fetch(url + '?_=' + Date.now());
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
-    if (JSON.stringify(data).length > 1024) cacheSet(url, data);
+    if (!forceFresh && JSON.stringify(data).length > 1024) cacheSet(url, data);
     return data;
 }
 
@@ -94,7 +96,8 @@ async function loadLeagues() {
 }
 
 async function loadTeams() {
-    const data = await fetchJSON(`${CONFIG.DATA_PATH}/teams.json`);
+    // 球队表体积很小，且新增联赛会追加球队：始终拉最新，避免旧缓存里没有新球队导致显示成 Team <id>
+    const data = await fetchJSON(`${CONFIG.DATA_PATH}/teams.json`, true);
     state.teams = data;
     state.teamsById = {};
     for (const t of data) state.teamsById[t.id] = t;
@@ -102,7 +105,7 @@ async function loadTeams() {
 }
 
 async function loadTeamNames() {
-    try { state.teamNames = await fetchJSON(`${CONFIG.DATA_PATH}/team_names.json`); }
+    try { state.teamNames = await fetchJSON(`${CONFIG.DATA_PATH}/team_names.json`, true); }
     catch { state.teamNames = { cn_to_en: {}, en_to_cn: {} }; }
 }
 
