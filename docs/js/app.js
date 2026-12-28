@@ -1064,7 +1064,10 @@ function computeMyBookReco(r) {
     const sorted = cands.slice().sort((x, y) => y.ev - x.ev);
     const positives = sorted.filter(c => c.ev > 0);
     const hasMyOdds = my.home != null || my.ahHome != null;
-    return { cands: sorted, positives, best: sorted[0], hasMyOdds };
+    // 最终下注建议：有正期望就选期望最高的；全负时也给一注——所有选项里相对最不亏的（优先用你填的机构赔率那一项）
+    const mine = sorted.filter(c => c.source === 'my');
+    const finalPick = positives.length ? positives[0] : (mine.length ? mine[0] : sorted[0]);
+    return { cands: sorted, positives, best: sorted[0], hasMyOdds, finalPick };
 }
 /** 大白话总结里的下注建议一句话 */
 function myBookSummaryText(r) {
@@ -1072,18 +1075,21 @@ function myBookSummaryText(r) {
     if (!rec) return null;
     const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
     const betTxt = (c) => `<strong>${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}</strong>（期望回报 ${pct(c.ev)}）`;
+    const pickTxt = (c) => `<strong>${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}</strong>`;
     // 没填机构赔率：拿拉取赔率自己跟自己比，必然差一个抽水，不能说成"这场不划算"
     if (!rec.hasMyOdds) {
         const away = rec.cands.find(c => c.bet === '客胜') || rec.best;
-        return `你没填所在机构的赔率，现在只是拿拉取赔率自己跟自己比（必然比公平赔率低一个抽水，期望 ${pct(rec.best.ev)}），看不出划不划算。填上你机构的实际赔率：某项赔率<strong>高于公平赔率</strong>才划算（比如这场客胜要高于 <strong>${away.fair.toFixed(2)}</strong>）。`;
+        const p0 = rec.finalPick;
+        return `你没填所在机构的赔率，现在只是拿拉取赔率自己跟自己比（必然比公平赔率低一个抽水，期望 ${pct(rec.best.ev)}），看不出划不划算。填上你机构的实际赔率：某项赔率<strong>高于公平赔率</strong>才划算（比如这场客胜要高于 <strong>${away.fair.toFixed(2)}</strong>）。只按拉取赔率挑一注的话，期望最高的是 ${pickTxt(p0)}——那只是抽水，不代表划算。`;
     }
     const prefix = '结合你所在机构的赔率算';
     if (rec.positives.length) {
         const top = rec.positives.slice(0, 3).map(betTxt).join('、');
         return `${prefix}，在你所在机构值得下注的是：${top}。`;
     }
-    const b = rec.best;
-    return `${prefix}，没有正期望的注：最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}（期望回报 ${pct(b.ev)}），建议<strong>不下注</strong>。`;
+    // 全负也给出明确的最终建议：相对最不亏的一注
+    const b = rec.finalPick;
+    return `${prefix}，没有正期望的注。如果这场一定要下一注，<strong>最终建议</strong>：${pickTxt(b)}（公平概率 ${(b.prob * 100).toFixed(1)}%，门槛 ${b.fair.toFixed(2)}，还差 ${(b.fair - b.odds).toFixed(2)}）——期望回报 ${pct(b.ev)}，所有选项里相对最不亏的一注，建议<strong>小注</strong>。`;
 }
 /** 独立卡片：在你所在机构怎么下注（逐项公平概率 / 公平赔率 / 机构赔率 / 期望回报） */
 function renderMyBookCard(r) {
@@ -1098,6 +1104,8 @@ function renderMyBookCard(r) {
         const home = rec.cands.find(c => c.bet === '主胜');
         const eg = away ? `比如这场：客胜要高于 <strong>${away.fair.toFixed(2)}</strong>${home ? `、主胜要高于 <strong>${home.fair.toFixed(2)}</strong>` : ''}。` : '';
         html += `<div class="mb-reco info">ℹ️ 你还没填所在机构的赔率。下面这些"不划算"是<b>拉取赔率自己跟自己比</b>的结果——必然比公平赔率低一个抽水（约 3~4%），跟哪场比赛无关。<strong>填上你机构的实际赔率</strong>后才会出现"值得下注"：判断标准是<strong>你机构赔率 &gt; 公平赔率</strong>（公平赔率 = 1 ÷ 公平概率）。${eg}</div>`;
+        const p0 = rec.finalPick;
+        html += `<div class="mb-more">🎯 只按拉取赔率挑一注的话，期望最高的是 <strong>${p0.market} · ${p0.bet} @ ${p0.odds.toFixed(2)}</strong>（期望 ${pct(p0.ev)}，就是抽水，不代表划算）；填上你机构赔率后这里会按你机构的赔率给最终建议。</div>`;
     } else if (rec.positives.length) {
         const top = rec.positives[0];
         html += `<div class="mb-reco go">✅ 推荐下注：<strong>${top.market} · ${top.bet} @ ${top.odds.toFixed(2)}</strong>　期望回报 <strong>${pct(top.ev)}</strong>（公平概率 ${(top.prob * 100).toFixed(1)}%，公平赔率 ${top.fair.toFixed(2)}，每 100 元期望赚 ${(top.ev * 100).toFixed(1)} 元）</div>`;
@@ -1105,8 +1113,13 @@ function renderMyBookCard(r) {
             html += `<div class="mb-more">另外还有：${rec.positives.slice(1, 4).map(c => `${c.market} · ${c.bet} @ ${c.odds.toFixed(2)}（${pct(c.ev)}）`).join('、')}</div>`;
         }
     } else {
-        const b = rec.best;
-        html += `<div class="mb-reco no">🚫 没有正期望的注，建议<strong>不下注</strong>。最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}，期望回报 ${pct(b.ev)}。</div>`;
+        const b = rec.finalPick;
+        const gap = Math.max(0, b.fair - b.odds);
+        html += `<div class="mb-reco pick">🎯 <strong>最终建议</strong>：这场要下一注就选 <strong>${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}</strong>　公平概率 ${(b.prob * 100).toFixed(1)}% · 门槛 ${b.fair.toFixed(2)}（还差 ${gap.toFixed(2)}）· 期望回报 ${pct(b.ev)}。所有选项都低于门槛，它只是<strong>相对最不亏</strong>的一注，建议<strong>小注</strong>、别加注。</div>`;
+        const best12 = rec.cands.find(c => c.market === '胜平负' && c.source === 'my');
+        if (b.market === '让球盘' && best12) {
+            html += `<div class="mb-more">不想碰让球盘的话：胜平负里相对最好的是 ${best12.bet} @ ${best12.odds.toFixed(2)}（期望 ${pct(best12.ev)}）。</div>`;
+        }
         // 诊断：为什么全部不划算（抽水多高、要高于公平赔率达到多少才值得下注）
         const parts = [];
         const so = src.type === 'market' ? src.odds : null;
