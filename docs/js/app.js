@@ -1089,6 +1089,8 @@ function myBookSummaryText(r) {
 function renderMyBookCard(r) {
     const rec = computeMyBookReco(r);
     if (!rec) return '';
+    const my = r.myOdds || {};
+    const src = r.predictionSource || { type: 'model' };
     const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
     let html = `<div class="card my-book-card"><div class="card-title">🏦 在你所在机构怎么下注${rec.hasMyOdds ? '' : '（未填机构赔率：现在是拉取赔率自己跟自己比）'}</div>`;
     if (!rec.hasMyOdds) {
@@ -1105,6 +1107,25 @@ function renderMyBookCard(r) {
     } else {
         const b = rec.best;
         html += `<div class="mb-reco no">🚫 没有正期望的注，建议<strong>不下注</strong>。最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}，期望回报 ${pct(b.ev)}。</div>`;
+        // 诊断：为什么全部不划算（抽水多高、要高于公平赔率达到多少才值得下注）
+        const parts = [];
+        if (my.home != null) {
+            const ov = (1 / my.home + 1 / my.draw + 1 / my.away - 1) * 100;
+            let t = `你填的胜平负赔率抽水约 <strong>${ov.toFixed(1)}%</strong>`;
+            if (src.type === 'market' && src.overround) t += `（市场约 ${((src.overround - 1) * 100).toFixed(1)}%）`;
+            const so = src.type === 'market' ? src.odds : null;
+            if (so && Math.abs(my.home - so[0]) <= 0.03 && Math.abs(my.draw - so[1]) <= 0.03 && Math.abs(my.away - so[2]) <= 0.03) {
+                t += '，而且和拉取的赔率几乎一样（自己跟自己比，必然为负）';
+            }
+            parts.push(t);
+        }
+        const thr = (mk) => rec.cands.filter(c => c.market === mk)
+            .map(c => `${c.bet.replace(/（.*?）/, '')} 高于 <strong>${c.fair.toFixed(2)}</strong>`).join('、');
+        const t12 = thr('胜平负');
+        if (t12) parts.push(`胜平负要划算：${t12}`);
+        const tah = thr('让球盘');
+        if (tah) parts.push(`让球盘要划算：${tah}`);
+        if (parts.length) html += `<div class="mb-why">💡 为什么都不划算：${parts.join('；')}。表中「公平赔率」就是门槛，你填的赔率每一项都低于/等于它，所以期望都是负的。</div>`;
     }
     html += `<div class="mb-table">`;
     for (const c of rec.cands) {

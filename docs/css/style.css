@@ -242,6 +242,7 @@ body {
 .mb-reco.go { background: rgba(52,168,83,0.10); border: 1px solid rgba(52,168,83,0.4); color: #137333; }
 .mb-reco.no { background: rgba(95,99,104,0.08); border: 1px solid var(--border); color: var(--text); }
 .mb-reco.info { background: rgba(26,115,232,0.07); border: 1px solid rgba(26,115,232,0.35); color: var(--text); }
+.mb-why { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.65; margin: -2px 0 10px; padding: 0 2px; }
 .mb-reco strong { font-size: 0.98rem; }
 .mb-more { font-size: 0.82rem; color: var(--text-secondary); margin: -4px 0 10px 2px; }
 .mb-table { display: flex; flex-direction: column; gap: 4px; }
