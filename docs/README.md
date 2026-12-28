@@ -35,6 +35,10 @@ FOOTBALL_API_KEY=xxx python3 backend/data/league_data_updater.py
 #   先干跑看变更：python3 backend/data/league_data_updater.py --dry-run
 #   历史数据一次性清洗/重建（已执行，可重复）：python3 tools/rebuild_data.py
 
+# 1b. 合并 football-data.co.uk 完整赔率列（开盘/收盘 Avg、B365、Pinnacle、大小球、亚盘、裁判）
+#     原始 CSV 缓存在 data/raw_football_data/，加 --fetch 会重新下载；脚本幂等
+python3 tools/merge_odds_csv.py
+
 # 2. 校验数据一致性（失败退出码 1，CI 也会跑）
 python3 tools/validate_data.py
 
@@ -52,7 +56,7 @@ git push
 - `leagues.json` — 五大联赛信息 + 模型参数（HFA、ρ、融合权重、温度、窗口/半衰期）
 - `teams.json` — 球队信息（规范 ID + Elo 评分，从 2020-21 全量重算）
 - `team_names.json` — 中英文队名映射（145 队全覆盖）
-- `matches_{leagueId}.json` — 各联赛比赛数据（含射正/射门等扩展统计与赔率）
+- `matches_{leagueId}.json` — 各联赛比赛数据（含射正/射门等扩展统计；完整赔率：开盘/收盘 Avg、B365、Pinnacle、Max，大小球 2.5，亚盘，英超裁判）
 - `matches_2023..2027.json` — 国际赛事/世界杯数据（保留，不参与五大联赛预测）
 
 ## 技术栈

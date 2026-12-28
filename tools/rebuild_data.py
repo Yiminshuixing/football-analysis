@@ -7,7 +7,8 @@
    并把 2025-26 重复的比赛（两套 id 各一份）去重；
 3. 把 data/matches_*.json 里 extra_data 的射门/射正/角球/牌/半场/赔率抽成扁平字段合并进 docs；
 4. 重建 teams.json：只保留五大联赛出现过的球队，删掉国家队与孤儿队；
-5. 从 2020-21 全量重算 Elo（幂等，不跨季回归，升班马 1450 起步）。
+5. 从 2020-21 全量重算 Elo（幂等，不跨季回归，升班马 1450 起步）；
+6. 补回源 API 缺失的一场（2025-26 法甲 Nantes vs Toulouse，取自 football-data.co.uk CSV）。
 
 用法：
     python3 tools/rebuild_data.py          # 写回 docs/data 与 data/
@@ -68,8 +69,21 @@ def expected_matches(lid, season):
         return 306 if season >= "2023-24" else 380
     return 306 if lid == 2002 else 380
 
-# 源数据已知缺口：2025-26 法甲 Nantes(主) vs Toulouse 缺一场（源 API 没有），305/306
-KNOWN_MISSING = {(2015, "2025-26"): 1}
+# 源 API 缺失的比赛，用 football-data.co.uk 的 CSV 记录补回（比分/半场/统计齐全；赔率字段由 merge_odds_csv.py 并入）
+MANUAL_ADD = {
+    2015: [{
+        "id": 90000000001,   # 合成 ID（仅此一条），表示非 football-data.org 来源
+        "league_id": 2015, "season": "2025-26", "utc_date": "2026-05-17 20:00:00.000000",
+        "status": "FINISHED", "home_team_id": 543, "away_team_id": 511,
+        "home_team_name": "FC Nantes", "away_team_name": "Toulouse FC",
+        "score_home": 0, "score_away": 0, "winner": "DRAW",
+        "ht_h": 0, "ht_a": 0, "hs": 2, "as": 2, "hst": 1, "ast": 1,
+        "hf": 3, "af": 5, "hc": 2, "ac": 2, "hy": 0, "ay": 0, "hr": 0, "ar": 0,
+    }],
+}
+
+# 2025-26 法甲缺的 Nantes(主) vs Toulouse 已由 MANUAL_ADD 从 CSV 补回，不再有缺口
+KNOWN_MISSING = {}
 
 
 def canon_id(tid):
@@ -95,7 +109,11 @@ def load_json(path):
 
 
 def write_json(path, obj, indent=1):
-    Path(path).write_text(json.dumps(obj, ensure_ascii=False, indent=indent), encoding="utf-8")
+    if indent is None:
+        txt = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    else:
+        txt = json.dumps(obj, ensure_ascii=False, indent=indent)
+    Path(path).write_text(txt, encoding="utf-8")
 
 
 def parse_extra_fields(ed):
@@ -140,6 +158,13 @@ def main(check_only=False):
             merge_extra(cur.setdefault(k, {}), fields)
 
     # ---------- 2) 规范 ID + 队名 + 去重 ----------
+    # 手工补回源 API 缺失的比赛（幂等：已存在同对阵则不再追加）
+    for lid, extra_rows in MANUAL_ADD.items():
+        have = {(m["season"], m["home_team_id"], m["away_team_id"]) for m in docs[lid]}
+        for r in extra_rows:
+            if (r["season"], r["home_team_id"], r["away_team_id"]) not in have:
+                docs[lid].append(dict(r))
+                print(f"  ➕ 补回 {lid} {r['season']} {r['home_team_name']} vs {r['away_team_name']}")
     # 规范队名：优先用 2026-27 的名称，其次用出现最多的名字
     name_counts = collections.defaultdict(collections.Counter)
     name_2627 = {}

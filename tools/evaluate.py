@@ -139,6 +139,10 @@ def build_records():
                     hxg_g=hxg_g, axg_g=axg_g, hxg_s=hxg_s, axg_s=axg_s,
                     elo=elo_probs(hr, ar, hfa),
                     odds=m.get("odds_h") and (m.get("odds_h"), m.get("odds_d"), m.get("odds_a")),
+                    odds_c=m.get("odds_c_h") and (m.get("odds_c_h"), m.get("odds_c_d"), m.get("odds_c_a")),
+                    b365_c=m.get("b365_c_h") and (m.get("b365_c_h"), m.get("b365_c_d"), m.get("b365_c_a")),
+                    pin_c=m.get("pin_c_h") and (m.get("pin_c_h"), m.get("pin_c_d"), m.get("pin_c_a")),
+                    pin_o=m.get("pin_h") and (m.get("pin_h"), m.get("pin_d"), m.get("pin_a")),
                 ))
             # ---------- 统一更新状态（同批比赛互相不可见）----------
             for m in group:
@@ -291,6 +295,30 @@ def main():
     for sname, sub in [("24-25", s2425), ("25-26", s2526), ("26-27（无射正，回退进球泊松）", s2627)]:
         show(sname, sub, final)
     print("\n  基线对照（25-26）：旧前端 JS 1.1064/40.3% | 后端 Python 1.0994 | Elo 单用 1.0121/51.7% | 市场去水 0.9782/53.4%")
+
+    # ---------- 5) 市场赔率基准（开盘 vs 收盘 vs Pinnacle）----------
+    def devig(o):
+        inv = [1.0 / x for x in o]
+        s = sum(inv)
+        return tuple(v / s for v in inv)
+
+    def mkt(r, key):
+        o = r.get(key)
+        return devig(o) if o else None
+
+    def best_close(r):
+        return mkt(r, "pin_c") or mkt(r, "odds_c")
+
+    print("\n== 市场赔率基准（去水后；同一批记录，仅比较有赔率的部分）==")
+    for sname, sub in [("24-25", s2425), ("25-26", s2526), ("26-27", s2627)]:
+        print(f"-- {sname} --")
+        show("开盘 Avg", sub, lambda r: mkt(r, "odds"))
+        show("开盘 Pinnacle", sub, lambda r: mkt(r, "pin_o"))
+        show("收盘 Avg", sub, lambda r: mkt(r, "odds_c"))
+        show("收盘 B365", sub, lambda r: mkt(r, "b365_c"))
+        show("收盘 Pinnacle", sub, lambda r: mkt(r, "pin_c"))
+        show("收盘最优(Pin→Avg)", sub, best_close)
+        show("我们的模型（同口径）", sub, final)
 
     if args.detail:
         print("\n== 分联赛（2024-25 + 2025-26 合并）==")

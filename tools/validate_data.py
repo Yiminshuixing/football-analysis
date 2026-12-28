@@ -3,10 +3,11 @@
 
 检查 docs/data：
 - leagues.json 只有五大联赛（2021/2002/2014/2019/2015），不含中超 2022
-- 每个联赛每个赛季场次符合预期（法甲 2023-24 起 306 场；2025-26 法甲 305 场为源数据已知缺 1 场）
+- 每个联赛每个赛季场次符合预期（法甲 2023-24 起 306 场；2025-26 法甲缺的 1 场已从 CSV 补回）
 - 无重复对阵（season, home_team_id, away_team_id）
 - FINISHED 的比赛必须有比分、非 FINISHED 的不应有比分
 - teams.json 与比赛里出现的球队一一对应（无孤儿、无缺失）
+- 赔率字段若存在必须是合法数值（赔率 >1，盘口线为数值），且 2020-21 起已完赛比赛收盘赔率覆盖 ≥99%
 """
 import collections
 import json
@@ -16,7 +17,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "docs" / "data"
 LEAGUES = [2021, 2002, 2014, 2019, 2015]
-KNOWN_MISSING = {(2015, "2025-26"): 1}   # 源数据缺：Nantes(主) vs Toulouse
+KNOWN_MISSING = {}
+
+ODDS_FIELDS = [
+    "odds_h", "odds_d", "odds_a", "b365_h", "b365_d", "b365_a", "pin_h", "pin_d", "pin_a",
+    "max_h", "max_d", "max_a",
+    "odds_c_h", "odds_c_d", "odds_c_a", "b365_c_h", "b365_c_d", "b365_c_a",
+    "pin_c_h", "pin_c_d", "pin_c_a", "max_c_h", "max_c_d", "max_c_a",
+    "ou_over", "ou_under", "b365_ou_over", "b365_ou_under", "pin_ou_over", "pin_ou_under",
+    "ou_c_over", "ou_c_under", "b365_ou_c_over", "b365_ou_c_under", "pin_ou_c_over", "pin_ou_c_under",
+    "ah_h", "ah_a", "b365_ah_h", "b365_ah_a", "pin_ah_h", "pin_ah_a",
+    "ah_c_h", "ah_c_a", "b365_ah_c_h", "b365_ah_c_a", "pin_ah_c_h", "pin_ah_c_a",
+]
+LINE_FIELDS = ["ah_line", "ah_c_line"]
 
 
 def expected(lid, season):
@@ -59,6 +72,22 @@ def main():
             else:
                 if m.get("score_home") is not None or m.get("score_away") is not None:
                     errors.append(f"{lid} {m['id']} 未完赛却有比分")
+        bad_odds = 0
+        for m in rows:
+            for f in ODDS_FIELDS:
+                v = m.get(f)
+                if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 1.0):
+                    bad_odds += 1
+            for f in LINE_FIELDS:
+                v = m.get(f)
+                if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                    bad_odds += 1
+        if bad_odds:
+            errors.append(f"{lid} 有 {bad_odds} 个非法赔率/盘口值")
+        fin_rows = [m for m in rows if m["status"] == "FINISHED"]
+        close_cov = sum(1 for m in fin_rows if m.get("odds_c_h") is not None)
+        if fin_rows and close_cov < len(fin_rows) * 0.99:
+            errors.append(f"{lid} 收盘赔率覆盖不足: {close_cov}/{len(fin_rows)}")
         if dup:
             errors.append(f"{lid} 有 {dup} 场重复对阵")
         for season, n in sorted(by_season.items()):
@@ -69,7 +98,7 @@ def main():
             fin = sum(1 for m in rows if m["season"] == season and m["status"] == "FINISHED")
             if season <= "2025-26" and fin != n:
                 errors.append(f"{lid} {season} 完赛 {fin}/{n}")
-        print(f"  {lid}: {len(rows)} 场 | 赛季 {sorted(by_season)} | 重复 {dup}")
+        print(f"  {lid}: {len(rows)} 场 | 赛季 {sorted(by_season)} | 重复 {dup} | 收盘赔率覆盖 {close_cov}/{len(fin_rows)}")
 
     teams = json.loads((DATA / "teams.json").read_text(encoding="utf-8"))
     team_ids = {t["id"] for t in teams}

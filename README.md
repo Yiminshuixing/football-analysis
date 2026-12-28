@@ -110,9 +110,10 @@ football-analysis/
 ├── tools/                       # 数据清洗 / 回测 / 校验脚本
 │   ├── rebuild_data.py          # 一次性数据重建（去重、规范球队 ID、合并扩展数据、重算 Elo）
 │   ├── validate_data.py         # 数据一致性校验
+│   ├── merge_odds_csv.py        # 合并 football-data.co.uk 完整赔率列（开/收盘、Pinnacle、亚盘、大小球）
 │   ├── evaluate.py              # Python 无泄漏 walk-forward 回测与参数扫描
 │   └── verify_js.js             # 前端 JS 模型口径核对
-├── data/                        # JSON 数据快照（与 docs/data 一致）
+├── data/                        # JSON 数据快照（与 docs/data 一致）+ raw_football_data/ 原始 CSV
 ├── requirements.txt
 ├── Dockerfile
 └── start.sh
@@ -164,16 +165,27 @@ football-analysis/
 
 ### 回测（无泄漏 walk-forward）
 ```bash
-python3 tools/evaluate.py --detail   # Python 全量回测 + 参数扫描
+python3 tools/evaluate.py --detail   # Python 全量回测 + 参数扫描 + 市场赔率基准
 node tools/verify_js.js              # 核对前端 JS 模型与 Python 一致
 python3 tools/validate_data.py       # 校验数据一致性与完整性
 python3 tools/rebuild_data.py --check  # 查看清洗后数据统计
 ```
 
+市场赔率基准（去水 logloss，2025-26，n=1752）：开盘 Avg 0.9784 → 收盘 Avg 0.9774 / 收盘 B365 0.9779；收盘 Pinnacle（仅部分场次）0.9641；我们的模型 0.9970。2024-25：开盘 Avg 0.9640 → 收盘 Avg 0.9608 / 收盘 Pinnacle 0.9606，模型 0.9909。
+
 ## 📄 数据来源
 
 - [Football-Data.org API](https://www.football-data.org/)：新赛季赛程与比分（`backend/data/league_data_updater.py` 拉取并合并）
-- [Football-Data.co.uk](https://www.football-data.co.uk/data.php) CSV：历史赛季结果、射正/射门等统计、博彩赔率（Bet365、威廉希尔等）
+- [Football-Data.co.uk](https://www.football-data.co.uk/data.php) CSV：历史赛季结果、射正/射门等统计、完整赔率（`tools/merge_odds_csv.py` 合并，原始 CSV 缓存在 `data/raw_football_data/`）
+
+每场比赛的赔率字段（均可空，缺失不写）：
+- 开盘 1x2：`odds_h/d/a`（Avg）、`b365_h/d/a`、`pin_h/d/a`（Pinnacle）、`max_h/d/a`
+- 收盘 1x2：`odds_c_h/d/a`（Avg）、`b365_c_h/d/a`、`pin_c_h/d/a`、`max_c_h/d/a`
+- 大小球 2.5：`ou_over/ou_under`（Avg）、`pin_ou_*`、`b365_ou_*`；收盘 `ou_c_*`、`pin_ou_c_*`、`b365_ou_c_*`
+- 亚盘：`ah_line`、`ah_h/ah_a`（Avg）、`pin_ah_h/a`、`b365_ah_h/a`；收盘 `ah_c_line`、`ah_c_h/a`、`pin_ah_c_h/a`、`b365_ah_c_h/a`
+- 裁判：`referee`（仅英超有）
+
+覆盖：2020-21 ~ 2025-26 收盘 Avg 赔率 100%；Pinnacle 覆盖 2020-21 ~ 2024-25 全量、2025-26 前半季（898/1752 场）、2026-27 无；大小球/亚盘 2020-21 起基本全覆盖（Pinnacle 的 OU/亚盘同 Pinnacle 覆盖）。
 
 包含比赛结果与比分、射正/射门/角球/犯规/牌等扩展统计、多家公司赔率。
 
