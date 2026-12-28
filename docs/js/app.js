@@ -1109,23 +1109,33 @@ function renderMyBookCard(r) {
         html += `<div class="mb-reco no">🚫 没有正期望的注，建议<strong>不下注</strong>。最接近的是 ${b.market} · ${b.bet} @ ${b.odds.toFixed(2)}，期望回报 ${pct(b.ev)}。</div>`;
         // 诊断：为什么全部不划算（抽水多高、要高于公平赔率达到多少才值得下注）
         const parts = [];
+        const so = src.type === 'market' ? src.odds : null;
         if (my.home != null) {
             const ov = (1 / my.home + 1 / my.draw + 1 / my.away - 1) * 100;
             let t = `你填的胜平负赔率抽水约 <strong>${ov.toFixed(1)}%</strong>`;
-            if (src.type === 'market' && src.overround) t += `（市场约 ${((src.overround - 1) * 100).toFixed(1)}%）`;
-            const so = src.type === 'market' ? src.odds : null;
+            if (src.type === 'market' && src.overround) {
+                const mov = (src.overround - 1) * 100;
+                t += `（市场约 ${mov.toFixed(1)}%，高出约 ${(ov - mov).toFixed(1)} 个百分点）`;
+            }
             if (so && Math.abs(my.home - so[0]) <= 0.03 && Math.abs(my.draw - so[1]) <= 0.03 && Math.abs(my.away - so[2]) <= 0.03) {
                 t += '，而且和拉取的赔率几乎一样（自己跟自己比，必然为负）';
             }
             parts.push(t);
+            if (so) {
+                const low = (mine, mkt) => `${mine.toFixed(2)}（拉取 ${mkt.toFixed(2)}，低 ${(((mkt - mine) / mkt) * 100).toFixed(1)}%）`;
+                parts.push(`你机构比市场低：主胜 ${low(my.home, so[0])}、平局 ${low(my.draw, so[1])}、客胜 ${low(my.away, so[2])}`);
+            }
         }
         const thr = (mk) => rec.cands.filter(c => c.market === mk)
-            .map(c => `${c.bet.replace(/（.*?）/, '')} 高于 <strong>${c.fair.toFixed(2)}</strong>`).join('、');
+            .map(c => {
+                const gap = c.source === 'my' ? `（你填 ${c.odds.toFixed(2)}，还差 ${(c.fair - c.odds).toFixed(2)}）` : '';
+                return `${c.bet.replace(/（.*?）/, '')} 高于 <strong>${c.fair.toFixed(2)}</strong>${gap}`;
+            }).join('、');
         const t12 = thr('胜平负');
         if (t12) parts.push(`胜平负要划算：${t12}`);
         const tah = thr('让球盘');
         if (tah) parts.push(`让球盘要划算：${tah}`);
-        if (parts.length) html += `<div class="mb-why">💡 为什么都不划算：${parts.join('；')}。表中「公平赔率」就是门槛，你填的赔率每一项都低于/等于它，所以期望都是负的。</div>`;
+        if (parts.length) html += `<div class="mb-why">💡 为什么都不划算：${parts.join('；')}。表中「公平赔率」就是门槛，你填的赔率每一项都低于/等于它，所以期望都是负的；抽水比市场高出太多时，除非机构某一边明显开高，否则很难出现正期望。</div>`;
     }
     html += `<div class="mb-table">`;
     for (const c of rec.cands) {
