@@ -254,6 +254,23 @@ body {
 .mb-h-why { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 4px; }
 .mb-h-link { font-size: 0.82rem; margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--border); }
 .mb-missing { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.6; margin: -4px 0 10px 2px; padding: 6px 8px; border-left: 3px solid rgba(26,115,232,0.45); background: rgba(26,115,232,0.05); border-radius: 4px; }
+/* 顶部「📌 推荐结果」横幅 —— 页面最醒目位置 */
+.verdict-banner { border: 3px solid var(--primary); border-radius: 16px; background: linear-gradient(135deg, #e8f0fe 0%, #ffffff 70%); padding: 16px 18px; margin-bottom: 12px; box-shadow: 0 4px 18px rgba(26,115,232,0.20); }
+.vb-title { font-size: 1.1rem; font-weight: 800; color: var(--primary); letter-spacing: 0.5px; margin-bottom: 6px; }
+.vb-line { padding: 9px 0; border-top: 1px dashed rgba(26,115,232,0.35); font-size: 0.98rem; line-height: 1.7; color: var(--text); }
+.vb-line:first-of-type { border-top: none; }
+.vb-k { display: inline-block; font-weight: 700; font-size: 0.85rem; color: var(--primary); background: rgba(26,115,232,0.10); border-radius: 6px; padding: 1px 7px; margin-right: 6px; vertical-align: 1px; }
+.vb-pick { font-size: 1.28rem; font-weight: 800; color: #0b5cad; }
+.vb-sub { font-size: 0.82rem; color: var(--text-secondary); }
+.vb-none { font-weight: 800; color: #b45309; }
+.vb-ifbet { display: block; margin-top: 2px; }
+.vb-line.vb-go { background: rgba(52,168,83,0.12); border-radius: 8px; border-top: none; padding: 9px 10px; margin-top: 6px; }
+.vb-line.vb-go .vb-pick { color: #137333; }
+.vb-line.vb-no .vb-none { color: #c5221f; }
+.vb-line.vb-hist { background: rgba(251,188,5,0.18); border: 1px solid rgba(230,162,0,0.55); border-radius: 8px; padding: 10px 12px; margin-top: 6px; }
+.vb-line.vb-hist .vb-pick { color: #8a5a00; }
+.vb-line.vb-hist .vb-k { color: #8a5a00; background: rgba(230,162,0,0.18); }
+@media (max-width: 480px) { .vb-pick { font-size: 1.15rem; } .verdict-banner { padding: 14px 12px; } }
 .mb-table { display: flex; flex-direction: column; gap: 4px; }
 .mb-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 0.8rem; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.02); }
 .mb-row.pos { background: rgba(52,168,83,0.08); }

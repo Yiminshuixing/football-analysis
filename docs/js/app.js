@@ -1280,6 +1280,100 @@ function myBookSummaryText(r) {
         : rec.ahMissing ? '（这场让球盘没填你机构赔率，按未开售 / 不下注处理，只比胜平负）' : '';
     return `${prefix}，没有正期望的注${missNote}。① <strong>按赔率算</strong>（你机构赔率 vs 公平赔率）：如果这场一定要下一注，<strong>最终建议</strong>：${pickTxt(b)}（公平概率 ${(b.prob * 100).toFixed(1)}%，门槛 ${b.fair.toFixed(2)}，还差 ${(b.fair - b.odds).toFixed(2)}）——期望回报 ${pct(b.ev)}，所有选项里相对最不亏的一注，建议<strong>小注</strong>。② <strong>没有合适推荐，按历史数据综合评</strong>（两队近期成绩 + 过往交锋 + 模型）：${histLine}。`;
 }
+/** 体彩口径的统一叫法：胜平负 → 主队胜 / 平局 / 主队负；让球盘 → 让球胜 / 让球平 / 让球负（共 6 项） */
+function ticaiName(c) {
+    if (c.market === '胜平负') return c.bet === '主胜' ? '主队胜' : c.bet === '平局' ? '平局' : '主队负';
+    if (c.bet.startsWith('主 ')) return '让球胜';
+    if (c.bet.startsWith('让球平')) return '让球平';
+    if (c.bet.startsWith('客 ')) return '让球负';
+    return c.bet;
+}
+function ticaiWithLine(c) {
+    const n = ticaiName(c);
+    if (c.market === '让球盘' && c.line != null) return `${n}（主 ${fmtHandicap(c.line)}）`;
+    return n;
+}
+/** 顶部「推荐结果」需要的数据：① 平均赔率推荐（主队胜/平/主队负）② 体彩赔率从 6 项里选 1 ③ 按赔率没有合适推荐项时按成绩数据推荐 */
+function computeTopVerdict(r) {
+    const rec = computeMyBookReco(r);
+    const src = r.predictionSource || { type: 'model' };
+    const h = assessHistory(r);
+    const total = (r.homeWinProb + r.drawProb + r.awayWinProb) || 1;
+    const ps = [r.homeWinProb / total, r.drawProb / total, r.awayWinProb / total];
+
+    // ① 平均赔率：取市场概率最高的一项（去水后的概率 = 公平赔率最低）
+    let avg = null;
+    if (src.type === 'market') {
+        let idx = 0;
+        if (ps[1] > ps[idx]) idx = 1;
+        if (ps[2] > ps[idx]) idx = 2;
+        avg = { label: ['主队胜', '平局', '主队负'][idx], prob: ps[idx], fair: 1 / ps[idx] };
+    }
+
+    // ② 体彩赔率：从填了的玩法里选期望最高且 > 0 的一项；没有正期望 → 没有合适推荐项
+    let tc = { status: 'noodds' };
+    if (rec && rec.hasMyOdds) {
+        const mine = rec.cands.filter(c => c.source === 'my');   // 已按期望从高到低排
+        const pos = mine.filter(c => c.ev > 0);
+        if (pos.length) tc = { status: 'positive', pick: pos[0], others: pos.slice(1) };
+        else tc = {
+            status: 'none', fallback: mine[0], n: mine.length,
+            missing: rec.my12Missing ? '胜平负' : rec.ahMissing ? '让球盘' : null,
+        };
+    }
+
+    // ③ 成绩数据推荐：历史综合评给出的倾向（主队胜 / 平局 / 主队负）
+    let hist = null;
+    if (h) {
+        const label = h.lean === 'HOME' ? `主队胜（${r.hShort || '主队'}）`
+            : h.lean === 'AWAY' ? `主队负（${r.aShort || '客队'}）` : '平局';
+        hist = { label, prob: h.probOfLean, brief: h.brief, lean: h.lean };
+    }
+    const needHist = !!hist && (!rec || !rec.hasMyOdds || tc.status === 'none');
+    return { avg, tc, hist: needHist ? hist : null };
+}
+/** 页面最醒目位置：📌 推荐结果 横幅（放在结果最顶部、比分卡之前） */
+function renderTopVerdict(r) {
+    const v = computeTopVerdict(r);
+    const pct = (x) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
+    const pc = (x) => `${(x * 100).toFixed(1)}%`;
+    let html = `<div class="verdict-banner"><div class="vb-title">📌 推荐结果</div>`;
+
+    // ① 平均赔率
+    if (v.avg) {
+        html += `<div class="vb-line"><span class="vb-k">根据平均赔率</span>推荐 <strong class="vb-pick">${v.avg.label}</strong><span class="vb-sub">（市场概率最高 ${pc(v.avg.prob)}，公平赔率 ${v.avg.fair.toFixed(2)}）</span></div>`;
+    } else {
+        html += `<div class="vb-line"><span class="vb-k">根据平均赔率</span><span class="vb-none">没抓到平均赔率，无法按平均赔率推荐</span></div>`;
+    }
+
+    // ② 体彩赔率（6 选 1）
+    if (v.tc.status === 'positive') {
+        const c = v.tc.pick;
+        html += `<div class="vb-line vb-go"><span class="vb-k">根据体彩赔率</span>推荐 <strong class="vb-pick">${ticaiWithLine(c)}</strong> @ ${c.odds.toFixed(2)}<span class="vb-sub">（期望回报 ${pct(c.ev)}，公平概率 ${pc(c.prob)}，门槛 ${c.fair.toFixed(2)}）</span>`;
+        if (v.tc.others.length) {
+            html += `<div class="vb-sub vb-ifbet">另外还有：${v.tc.others.slice(0, 3).map(x => `${ticaiWithLine(x)} @ ${x.odds.toFixed(2)}（${pct(x.ev)}）`).join('、')}</div>`;
+        }
+        html += `</div>`;
+    } else if (v.tc.status === 'none') {
+        const fb = v.tc.fallback;
+        const scopeTxt = v.tc.missing ? `只开了${v.tc.missing === '胜平负' ? '让球盘' : '胜平负'}，` : '';
+        const cntTxt = v.tc.n >= 6 ? '6 项' : `可下注的 ${v.tc.n} 项`;
+        html += `<div class="vb-line vb-no"><span class="vb-k">根据体彩赔率</span><span class="vb-none">没有合适推荐项</span><span class="vb-sub">（${scopeTxt}${cntTxt}全部低于门槛，期望都是负的）</span>`;
+        html += `<div class="vb-sub vb-ifbet">如果一定要按赔率下一注：相对最不亏的是 <strong>${ticaiWithLine(fb)} @ ${fb.odds.toFixed(2)}</strong>（期望 ${pct(fb.ev)}），建议小注。</div></div>`;
+    } else {
+        html += `<div class="vb-line"><span class="vb-k">根据体彩赔率</span><span class="vb-none">还没填体彩赔率，无法按体彩赔率推荐</span><span class="vb-sub">（填上体彩胜平负 / 让球盘赔率后，会从主队胜、平局、主队负、让球胜、让球平、让球负 6 项里选出期望最高的一项）</span></div>`;
+    }
+
+    // ③ 成绩数据兜底
+    if (v.hist) {
+        const intro = v.tc.status === 'none'
+            ? '由于根据赔率计算没有合适推荐项，根据成绩数据计算，推荐 '
+            : '没有可用的体彩赔率，根据成绩数据计算，推荐 ';
+        html += `<div class="vb-line vb-hist"><span class="vb-k">根据成绩数据</span>${intro}<strong class="vb-pick">${v.hist.label}</strong><span class="vb-sub">（综合概率 ${pc(v.hist.prob)}${v.hist.brief ? `；${v.hist.brief}` : ''}）</span></div>`;
+    }
+    html += `</div>`;
+    return html;
+}
 /** 独立卡片：在你所在机构怎么下注（逐项公平概率 / 公平赔率 / 机构赔率 / 期望回报） */
 function renderMyBookCard(r) {
     const rec = computeMyBookReco(r);
@@ -1481,6 +1575,7 @@ function renderResult(r) {
     const xgLabel = src.type === 'market' ? '市场隐含 xG' : '预期进球 (xG)';
 
     let html = `
+    ${renderTopVerdict(r)}
     <div class="score-card">
         <div class="teams">${r.hName} vs ${r.aName}</div>
         <div class="score">${r.predictedHomeScore} : ${r.predictedAwayScore}</div>
