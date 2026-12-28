@@ -126,6 +126,18 @@ def main():
     if null_elo:
         errors.append(f"{len(null_elo)} 支球队没有 Elo")
     print(f"  teams.json: {len(teams)} 队（与比赛球队一致: {not orphan and not missing}）")
+
+    # 实时赔率队名别名表（前端「抓取本联赛未开赛赔率」按钮与 fetch_upcoming_odds.py 共用）
+    alias_file = DATA / "odds_aliases.json"
+    if not alias_file.exists():
+        errors.append("缺少 docs/data/odds_aliases.json")
+    else:
+        aliases = json.loads(alias_file.read_text(encoding="utf-8"))
+        names = {t["n"] for t in teams}
+        bad = [(code, api, canon) for code, m in aliases.items() for api, canon in m.items() if canon not in names]
+        if bad:
+            errors.append(f"odds_aliases.json 有 {len(bad)} 条指向未知球队，如 {bad[:5]}")
+        print(f"  odds_aliases.json: {sum(len(v) for v in aliases.values())} 条别名（全部指向 teams.json 球队: {not bad}）")
     print(f"  总场次: {total}")
 
     if errors:

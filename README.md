@@ -24,7 +24,7 @@
 
 - **🎯 比赛预测** — 输入主客队名称（中/英文）和博彩赔率，系统自动计算比分概率
 - **📥 数据更新** — 自动从 Football-Data.co.uk 下载 CSV 导入，或手动上传文件
-- **📈 市场优先** — 胜平负概率优先取市场赔率去水（Pinnacle 收盘 → 平均收盘 → Pinnacle 开盘 → 平均开盘 → 实时 Pinnacle → 实时市场平均）；未开赛比赛的实时赔率由 `tools/fetch_upcoming_odds.py` 自动写入（The Odds API 免费层）；再没有时用你填的赔率（可选）；都没有才回退到模型。比分与 xG 由 1x2 概率反解泊松参数得到“市场隐含比分”
+- **📈 市场优先** — 胜平负概率优先取市场赔率去水（Pinnacle 收盘 → 平均收盘 → Pinnacle 开盘 → 平均开盘 → 实时 Pinnacle → 实时市场平均）；未开赛比赛的实时赔率在页面上点 **🔄 抓取本联赛未开赛赔率** 按钮按需拉取（The Odds API 免费层，每联赛 1 credit），也可用 `tools/fetch_upcoming_odds.py` 批量写入；再没有时用你填的赔率（可选）；都没有才回退到模型。比分与 xG 由 1x2 概率反解泊松参数得到“市场隐含比分”
 - **🧮 双模型兜底** — 射正泊松（缺射正时回退进球泊松）+ Elo 评分，Dixon-Coles 低分校正 + 温度校准；始终作为“模型独立视角”展示，用于对照与找价值
 - **💹 赔率分析** — 模型概率 vs 市场去水概率，标注价值投注机会
 - **📊 近期战绩** — 提取近 10 场主/客场成绩（指数衰减）作为计算依据，清晰展示
@@ -158,7 +158,12 @@ football-analysis/
 
 赔率用比例法去水；比分分布与 xG 由去水后的 1x2 概率反解泊松参数（牛顿法，ρ 取联赛值），拟合残差 < 1e-4。模型（Poisson + Elo）始终独立计算并在详情中展示，赔率分析卡片同时给出“最终概率 / 模型独立概率 / 你输入的赔率隐含概率”三种口径。
 
-实时赔率由 `tools/fetch_upcoming_odds.py` 写入 `SCHEDULED` 比赛的 `live_*` 字段（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`）。已完赛比赛自动清理 `live_*`，由收盘赔率接管。数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛，五大联赛每轮 5 credits。API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → 仓库根 `.odds_api_key`（已 gitignore）；GitHub Actions 里配置仓库 secret `ODDS_API_KEY` 即可。
+实时赔率有两条路，互不依赖：
+
+- **页面按钮（推荐，按需）**：选好联赛后点 **🔄 抓取本联赛未开赛赔率**，浏览器直接请求 The Odds API（当前联赛 1 credit），按 `docs/data/odds_aliases.json` 的队名别名表匹配到未开赛比赛，写入内存并缓存到本机 localStorage 24 小时；刷新页面/重选联赛会自动载入缓存。API key 首次点击时输入，只存本机浏览器 localStorage（`odds_api_key`），不进仓库；状态栏会显示匹配场次与剩余额度。
+- **脚本（批量/CI）**：`tools/fetch_upcoming_odds.py` 写入 `SCHEDULED` 比赛的 `live_*` 字段（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`）。已完赛比赛自动清理 `live_*`，由收盘赔率接管。
+
+数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛。脚本的 API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → 仓库根 `.odds_api_key`（已 gitignore）；GitHub Actions 里配置仓库 secret `ODDS_API_KEY` 即可。
 
 ### Poisson 模型（v3）
 - **基准**：每个联赛从历史已完赛比赛统计 主场/客场 每队场均进球（≈1.55 / 1.15）与场均射正（≈4.8 / 4.1）

@@ -103,6 +103,14 @@ ALIASES = {
     },
 }
 
+# 前端「抓取本联赛赔率」按钮也用同一份别名表：docs/data/odds_aliases.json 为准，文件缺失时用上面的内置表
+_ALIAS_FILE = DOCS / "odds_aliases.json"
+if _ALIAS_FILE.exists():
+    try:
+        ALIASES = json.loads(_ALIAS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+
 _STOP = {
     "fc", "afc", "cf", "sc", "ac", "as", "ud", "cd", "ca", "rc", "sv", "vfb", "vfl", "tsg", "fsv",
     "ssc", "ss", "acf", "ogc", "aj", "es", "us", "bc", "rcd", "club", "de", "futbol", "balompie",

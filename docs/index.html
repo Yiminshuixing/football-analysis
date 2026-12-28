@@ -30,6 +30,12 @@
                 </select>
             </div>
             <div id="leagueInfo" style="display:none" class="info-box"></div>
+            <div id="oddsToolbar" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px">
+                <button class="btn btn-secondary" id="fetchOddsBtn" onclick="fetchLiveOdds()" style="font-size:0.85rem;padding:8px 14px">
+                    🔄 抓取本联赛未开赛赔率
+                </button>
+                <span id="oddsStatus" class="odds-status"></span>
+            </div>
         </div>
 
         <!-- 输入区域 -->
@@ -71,7 +77,8 @@
                 </div>
             </div>
             <div style="font-size:0.78rem;color:var(--text-secondary);margin:-4px 0 6px">
-                概率优先取市场赔率（Pinnacle 收盘 → 平均收盘 → 开盘）；赛程无赔率时用你填的赔率（三项一起填）；都留空则用射正泊松 + Elo 模型兜底。
+                概率优先取市场赔率（Pinnacle 收盘 → 平均收盘 → 开盘 → 实时 → 你填的赔率）；都留空则用射正泊松 + Elo 模型兜底。<br>
+                未开赛比赛没有赔率时，点上方 <strong>🔄 抓取本联赛未开赛赔率</strong> 拉取当前盘口（The Odds API 免费层，每联赛 1 次额度）。
             </div>
 
             <button class="btn btn-primary" id="predictBtn" onclick="doPredict()" style="margin-top:8px" disabled>
@@ -94,7 +101,7 @@
     <footer class="app-footer">
         <small>
             数据源: <a href="https://github.com/Yiminshuixing/football.json" target="_blank">football.json</a> ·
-            概率来源: 市场赔率优先（Pinnacle 收盘 → 平均收盘 → 开盘，去水）· 无赔率时回退射正泊松 + Elo 模型<br>
+            概率来源: 市场赔率优先（Pinnacle 收盘 → 平均收盘 → 开盘 → 实时，去水）· 无赔率时回退射正泊松 + Elo 模型<br>
             仅供研究娱乐，理性购彩
         </small>
     </footer>
