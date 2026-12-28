@@ -134,6 +134,7 @@ class PredictionService:
             prediction_source = {
                 "type": "market", "key": market["source"], "label": market["label"],
                 "odds": market["odds"], "overround": round(market["overround"], 4),
+                "updated": market.get("updated"),
             }
 
         model_details = {

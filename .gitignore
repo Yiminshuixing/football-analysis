@@ -31,3 +31,6 @@ data/*.sqlite
 
 # Claude
 .claude/
+
+# 本地 API key（The Odds API，免费层）
+.odds_api_key

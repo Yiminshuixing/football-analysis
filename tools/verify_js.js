@@ -116,6 +116,16 @@ ok('优先级 avg_o', MarketOdds.fromMatch(mkAll).source === 'avg_o');
 delete mkAll.odds_h;
 ok('无赔率返回 null', MarketOdds.fromMatch(mkAll) === null);
 
+// 1b) 未开赛实时赔率（live_*）：实时 Pinnacle → 实时平均 → 无
+const mkLive = { live_pin_h: 1.9, live_pin_d: 3.5, live_pin_a: 4.2,
+    live_avg_h: 1.85, live_avg_d: 3.6, live_avg_a: 4.1, live_updated: '2026-12-28T02:30:00Z' };
+const ml = MarketOdds.fromMatch(mkLive);
+ok('优先级 live_pin', ml.source === 'live_pin' && ml.updated === '2026-12-28T02:30:00Z');
+delete mkLive.live_pin_h;
+ok('优先级 live_avg', MarketOdds.fromMatch(mkLive).source === 'live_avg');
+delete mkLive.live_avg_h;
+ok('无赔率返回 null（仅 live 残留）', MarketOdds.fromMatch(mkLive) === null);
+
 // 2) 由 1x2 概率反解 λ 的拟合精度
 let maxRes = 0;
 for (const p of [[0.5, 0.27, 0.23], [0.2, 0.25, 0.55], [0.7, 0.2, 0.1], [0.35, 0.32, 0.33], [0.12, 0.2, 0.68]]) {
@@ -145,6 +155,17 @@ const ru = ps.predict({
     leagueId: 2021, matches: rowsByLeague[2021], match: null, userOdds: { home: 2.0, draw: 3.4, away: 3.8 },
 });
 ok('用户赔率 → user 来源', ru.predictionSource.key === 'user', ru.predictionSource.label);
+
+// 5) 实时赔率优先于用户输入赔率
+const rl = ps.predict({
+    homeTeamId: wo.home_team_id, awayTeamId: wo.away_team_id,
+    homeElo: teams[wo.home_team_id].elo, awayElo: teams[wo.away_team_id].elo,
+    leagueId: 2021, matches: rowsByLeague[2021],
+    match: { live_pin_h: 1.9, live_pin_d: 3.5, live_pin_a: 4.2, live_updated: '2026-12-28T02:30:00Z' },
+    userOdds: { home: 2.0, draw: 3.4, away: 3.8 },
+});
+ok('实时赔率优先于用户赔率', rl.predictionSource.key === 'live_pin' && rl.predictionSource.updated === '2026-12-28T02:30:00Z',
+    rl.predictionSource.label);
 
 if (checks.some(c => !c)) {
     console.error('\n❌ 市场优先自检未通过');

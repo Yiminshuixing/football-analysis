@@ -272,11 +272,14 @@ class PoissonPredictor {
 // 2b. 市场优先：赔率去水 + 由 1x2 概率反推泊松参数（市场隐含比分）
 // ==============================
 // 优先级：Pinnacle 收盘 → 市场平均收盘 → Pinnacle 开盘 → 市场平均开盘
+//        → 实时 Pinnacle → 实时市场平均（未开赛比赛的当前赔率，由 tools/fetch_upcoming_odds.py 写入）
 const MARKET_SOURCES = [
     { key: 'pin_c', label: 'Pinnacle 收盘赔率', h: 'pin_c_h', d: 'pin_c_d', a: 'pin_c_a' },
     { key: 'avg_c', label: '市场平均收盘赔率', h: 'odds_c_h', d: 'odds_c_d', a: 'odds_c_a' },
     { key: 'pin_o', label: 'Pinnacle 开盘赔率', h: 'pin_h', d: 'pin_d', a: 'pin_a' },
     { key: 'avg_o', label: '市场平均开盘赔率', h: 'odds_h', d: 'odds_d', a: 'odds_a' },
+    { key: 'live_pin', label: 'Pinnacle 实时赔率', h: 'live_pin_h', d: 'live_pin_d', a: 'live_pin_a', updated: 'live_updated' },
+    { key: 'live_avg', label: '市场平均实时赔率', h: 'live_avg_h', d: 'live_avg_d', a: 'live_avg_a', updated: 'live_updated' },
 ];
 
 const MarketOdds = {
@@ -298,6 +301,7 @@ const MarketOdds = {
                     source: src.key, label: src.label, type: 'market',
                     odds: [h, d, a], probs,
                     overround: 1 / h + 1 / d + 1 / a,
+                    updated: src.updated ? (match[src.updated] || null) : null,
                 };
             }
         }
@@ -560,6 +564,7 @@ class PredictionService {
             predictionSource = {
                 type: 'market', key: market.source, label: market.label,
                 odds: market.odds, overround: Math.round(market.overround * 10000) / 10000,
+                updated: market.updated || null,
             };
         } else {
             predictionSource = {

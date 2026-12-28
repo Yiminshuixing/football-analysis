@@ -4,7 +4,7 @@
 const CONFIG = {
     DATA_PATH: 'data',
     CACHE_TTL: 6 * 60 * 60 * 1000,
-    CACHE_VERSION: 'v5-market-first',
+    CACHE_VERSION: 'v6-live-odds',
 };
 
 // 中文展示名（仅展示用；模型参数统一来自 docs/data/leagues.json）
@@ -297,8 +297,9 @@ function renderResult(r) {
     const h = r.homeWinProb, d = r.drawProb, a = r.awayWinProb, total = h + d + a;
     const hp = h / total, dp = d / total, ap = a / total;
     const src = r.predictionSource || { type: 'model', label: '模型' };
+    const updText = src.updated ? ` · 更新于 ${String(src.updated).slice(5, 16).replace('T', ' ')} UTC` : '';
     const srcLine = src.type === 'market'
-        ? `📈 概率来源：${src.label}${src.overround ? '（抽水 ' + ((src.overround - 1) * 100).toFixed(1) + '%）' : ''}`
+        ? `📈 概率来源：${src.label}${src.overround ? '（抽水 ' + ((src.overround - 1) * 100).toFixed(1) + '%）' : ''}${updText}`
         : `🤖 概率来源：${src.label}（无市场赔率，模型兜底）`;
     const xgLabel = src.type === 'market' ? '市场隐含 xG' : '预期进球 (xG)';
 

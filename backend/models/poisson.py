@@ -33,11 +33,14 @@ def _clip_xg(x: float) -> float:
 # 市场优先：赔率去水 + 由 1x2 概率反解泊松参数（与 docs/js/models.js 同口径）
 # ============================================================
 # 优先级：Pinnacle 收盘 → 市场平均收盘 → Pinnacle 开盘 → 市场平均开盘
+#        → 实时 Pinnacle → 实时市场平均（未开赛比赛的当前赔率，由 tools/fetch_upcoming_odds.py 写入）
 MARKET_SOURCES = [
     ("pin_c", "Pinnacle 收盘赔率", ("pin_c_h", "pin_c_d", "pin_c_a")),
     ("avg_c", "市场平均收盘赔率", ("odds_c_h", "odds_c_d", "odds_c_a")),
     ("pin_o", "Pinnacle 开盘赔率", ("pin_h", "pin_d", "pin_a")),
     ("avg_o", "市场平均开盘赔率", ("odds_h", "odds_d", "odds_a")),
+    ("live_pin", "Pinnacle 实时赔率", ("live_pin_h", "live_pin_d", "live_pin_a")),
+    ("live_avg", "市场平均实时赔率", ("live_avg_h", "live_avg_d", "live_avg_a")),
 ]
 
 
@@ -135,7 +138,7 @@ def market_implied_poisson(probs, rho: float) -> dict:
     }
 
 
-def market_from_odds(h, d, a, source: str = "user", label: str = "你输入的赔率（去水）"):
+def market_from_odds(h, d, a, source: str = "user", label: str = "你输入的赔率（去水）", updated=None):
     probs = fair_probs(h, d, a)
     if not probs:
         return None
@@ -143,6 +146,7 @@ def market_from_odds(h, d, a, source: str = "user", label: str = "你输入的�
         "source": source, "label": label, "type": "market",
         "odds": [float(h), float(d), float(a)], "probs": probs,
         "overround": 1.0 / float(h) + 1.0 / float(d) + 1.0 / float(a),
+        "updated": updated,
     }
 
 
@@ -163,7 +167,8 @@ def market_from_extra(extra):
         except (TypeError, ValueError):
             continue
         if all(v > 1 for v in vals):
-            m = market_from_odds(vals[0], vals[1], vals[2], source=key, label=label)
+            m = market_from_odds(vals[0], vals[1], vals[2], source=key, label=label,
+                                 updated=extra.get("live_updated") if key.startswith("live_") else None)
             if m:
                 return m
     return None

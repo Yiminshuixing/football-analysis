@@ -24,7 +24,7 @@
 
 - **🎯 比赛预测** — 输入主客队名称（中/英文）和博彩赔率，系统自动计算比分概率
 - **📥 数据更新** — 自动从 Football-Data.co.uk 下载 CSV 导入，或手动上传文件
-- **📈 市场优先** — 胜平负概率优先取市场赔率去水（Pinnacle 收盘 → 平均收盘 → Pinnacle 开盘 → 平均开盘）；无市场赔率时用你填的赔率（可选）；都没有才回退到模型。比分与 xG 由 1x2 概率反解泊松参数得到“市场隐含比分”
+- **📈 市场优先** — 胜平负概率优先取市场赔率去水（Pinnacle 收盘 → 平均收盘 → Pinnacle 开盘 → 平均开盘 → 实时 Pinnacle → 实时市场平均）；未开赛比赛的实时赔率由 `tools/fetch_upcoming_odds.py` 自动写入（The Odds API 免费层）；再没有时用你填的赔率（可选）；都没有才回退到模型。比分与 xG 由 1x2 概率反解泊松参数得到“市场隐含比分”
 - **🧮 双模型兜底** — 射正泊松（缺射正时回退进球泊松）+ Elo 评分，Dixon-Coles 低分校正 + 温度校准；始终作为“模型独立视角”展示，用于对照与找价值
 - **💹 赔率分析** — 模型概率 vs 市场去水概率，标注价值投注机会
 - **📊 近期战绩** — 提取近 10 场主/客场成绩（指数衰减）作为计算依据，清晰展示
@@ -112,9 +112,10 @@ football-analysis/
 │   ├── rebuild_data.py          # 一次性数据重建（去重、规范球队 ID、合并扩展数据、重算 Elo）
 │   ├── validate_data.py         # 数据一致性校验
 │   ├── merge_odds_csv.py        # 合并 football-data.co.uk 完整赔率列（开/收盘、Pinnacle、亚盘、大小球）
+│   ├── fetch_upcoming_odds.py   # 抓取未开赛比赛实时赔率（The Odds API 免费层 → live_* 字段）
 │   ├── evaluate.py              # Python 无泄漏 walk-forward 回测与参数扫描
 │   └── verify_js.js             # 前端 JS 模型口径核对
-├── data/                        # JSON 数据快照（与 docs/data 一致）+ raw_football_data/ 原始 CSV
+├── data/                        # JSON 数据快照（与 docs/data 一致）+ raw_football_data/ 原始 CSV + raw_odds_api/ 原始赔率
 ├── requirements.txt
 ├── Dockerfile
 └── start.sh
@@ -150,10 +151,14 @@ football-analysis/
 2. **市场平均收盘赔率**（`odds_c_h/d/a`）
 3. **Pinnacle 开盘赔率**（`pin_h/d/a`）
 4. **市场平均开盘赔率**（`odds_h/d/a`）
-5. 用户输入的赔率（可选，三项一起填，去水后使用）
-6. 以上都没有 → 射正泊松 + Elo 模型兜底
+5. **Pinnacle 实时赔率**（`live_pin_h/d/a`，未开赛比赛的当前赔率，含 `live_updated` 更新时间）
+6. **市场平均实时赔率**（`live_avg_h/d/a`，多家 bookmaker 当前赔率算术平均）
+7. 用户输入的赔率（可选，三项一起填，去水后使用）
+8. 以上都没有 → 射正泊松 + Elo 模型兜底
 
 赔率用比例法去水；比分分布与 xG 由去水后的 1x2 概率反解泊松参数（牛顿法，ρ 取联赛值），拟合残差 < 1e-4。模型（Poisson + Elo）始终独立计算并在详情中展示，赔率分析卡片同时给出“最终概率 / 模型独立概率 / 你输入的赔率隐含概率”三种口径。
+
+实时赔率由 `tools/fetch_upcoming_odds.py` 写入 `SCHEDULED` 比赛的 `live_*` 字段（`live_pin_h/d/a`、`live_avg_h/d/a`、`live_books`、`live_updated`，加 `--markets h2h,totals` 还有 `live_ou_over/under`）。已完赛比赛自动清理 `live_*`，由收盘赔率接管。数据源为 [The Odds API](https://the-odds-api.com/) 免费层：500 credits/月，`h2h` × 1 区域 = 1 credit/联赛，五大联赛每轮 5 credits。API key 读取顺序：`--key` → 环境变量 `ODDS_API_KEY` → 仓库根 `.odds_api_key`（已 gitignore）；GitHub Actions 里配置仓库 secret `ODDS_API_KEY` 即可。
 
 ### Poisson 模型（v3）
 - **基准**：每个联赛从历史已完赛比赛统计 主场/客场 每队场均进球（≈1.55 / 1.15）与场均射正（≈4.8 / 4.1）
@@ -180,6 +185,7 @@ python3 tools/evaluate.py --detail   # Python 全量回测 + 参数扫描 + 市�
 node tools/verify_js.js              # 核对前端 JS 模型与 Python 一致
 python3 tools/validate_data.py       # 校验数据一致性与完整性
 python3 tools/rebuild_data.py --check  # 查看清洗后数据统计
+python3 tools/fetch_upcoming_odds.py --check  # 查看未开赛实时赔率匹配情况（--offline 用缓存）
 ```
 
 市场赔率基准（去水 logloss，2025-26，n=1752）：开盘 Avg 0.9784 → 收盘 Avg 0.9774 / 收盘 B365 0.9779；收盘 Pinnacle（仅部分场次）0.9641；我们的模型 0.9970。2024-25：开盘 Avg 0.9640 → 收盘 Avg 0.9608 / 收盘 Pinnacle 0.9606，模型 0.9909。
@@ -188,6 +194,7 @@ python3 tools/rebuild_data.py --check  # 查看清洗后数据统计
 
 - [Football-Data.org API](https://www.football-data.org/)：新赛季赛程与比分（`backend/data/league_data_updater.py` 拉取并合并）
 - [Football-Data.co.uk](https://www.football-data.co.uk/data.php) CSV：历史赛季结果、射正/射门等统计、完整赔率（`tools/merge_odds_csv.py` 合并，原始 CSV 缓存在 `data/raw_football_data/`）
+- [The Odds API](https://the-odds-api.com/)（免费层）：未开赛比赛的实时 1x2 赔率（`tools/fetch_upcoming_odds.py` 抓取，原始响应缓存在 `data/raw_odds_api/`）
 
 每场比赛的赔率字段（均可空，缺失不写）：
 - 开盘 1x2：`odds_h/d/a`（Avg）、`b365_h/d/a`、`pin_h/d/a`（Pinnacle）、`max_h/d/a`

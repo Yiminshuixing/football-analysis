@@ -39,6 +39,10 @@ FOOTBALL_API_KEY=xxx python3 backend/data/league_data_updater.py
 #     原始 CSV 缓存在 data/raw_football_data/，加 --fetch 会重新下载；脚本幂等
 python3 tools/merge_odds_csv.py
 
+# 1c. 抓取未开赛比赛实时赔率（The Odds API 免费层，写入 live_* 字段；市场优先用）
+#     key 放环境变量 ODDS_API_KEY 或仓库根 .odds_api_key（已 gitignore）；--offline 用缓存不耗额度
+ODDS_API_KEY=xxx python3 tools/fetch_upcoming_odds.py
+
 # 2. 校验数据一致性（失败退出码 1，CI 也会跑）
 python3 tools/validate_data.py
 
@@ -56,7 +60,7 @@ git push
 - `leagues.json` — 五大联赛信息 + 模型参数（HFA、ρ、融合权重、温度、窗口/半衰期）
 - `teams.json` — 球队信息（规范 ID + Elo 评分，从 2020-21 全量重算）
 - `team_names.json` — 中英文队名映射（145 队全覆盖）
-- `matches_{leagueId}.json` — 各联赛比赛数据（含射正/射门等扩展统计；完整赔率：开盘/收盘 Avg、B365、Pinnacle、Max，大小球 2.5，亚盘，英超裁判）
+- `matches_{leagueId}.json` — 各联赛比赛数据（含射正/射门等扩展统计；完整赔率：开盘/收盘 Avg、B365、Pinnacle、Max，大小球 2.5，亚盘，英超裁判；未开赛比赛含实时赔率 `live_pin_*` / `live_avg_*` / `live_books` / `live_updated`）
 - `matches_2023..2027.json` — 国际赛事/世界杯数据（保留，不参与五大联赛预测）
 
 ## 技术栈
@@ -64,14 +68,14 @@ git push
 - **前端**: 纯 HTML + CSS + JavaScript（无框架）
 - **预测模型**: 射正泊松（缺射正回退进球泊松）| Elo 评分 | Dixon-Coles 校正 | 温度校准 | 融合模型
 - **数据源**: 本地 JSON 文件（Football-Data.org API 新赛季 + Football-Data.co.uk 历史/扩展统计/赔率）
-- **赔率**: 来自比赛数据自带赔率（Bet365 等），页面去水归一后与模型概率比较
+- **赔率**: 比赛数据自带赔率（开盘/收盘/实时，The Odds API 免费层抓未开赛实时赔率）；页面去水归一后使用
 - **部署**: GitHub Pages（静态托管）
 
 ## 功能
 
 - ✅ 5 个联赛支持（英超、德甲、西甲、意甲、法甲；已移除中超）
 - ✅ 中文/英文球队搜索
-- ✅ **市场优先**：概率取收盘 Pinnacle → 平均收盘 → Pinnacle 开盘 → 平均开盘 → 用户输入赔率 → 模型兜底；市场隐含比分由 1x2 概率反解泊松参数
+- ✅ **市场优先**：概率取收盘 Pinnacle → 平均收盘 → Pinnacle 开盘 → 平均开盘 → 实时 Pinnacle → 实时平均 → 用户输入赔率 → 模型兜底；市场隐含比分由 1x2 概率反解泊松参数
 - ✅ 射正泊松 + Elo 融合模型（无赔率时兜底，并作为独立视角展示）
 - ✅ Dixon-Coles ρ 校正 + 温度校准
 - ✅ 赔率去水分析 + 价值提示

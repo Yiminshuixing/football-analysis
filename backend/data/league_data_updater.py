@@ -111,6 +111,17 @@ def recompute_elo(matches_by_league: dict, hfa_map: dict) -> dict:
     return elo
 
 
+def _carry_live(old: dict, new: dict):
+    """新数据（football-data.org）不含实时赔率：未开赛比赛继承旧记录的 live_*；已完赛则清掉"""
+    if new.get("status") == "FINISHED":
+        for k in [k for k in new if k.startswith("live_")]:
+            del new[k]
+        return
+    for k, v in old.items():
+        if k.startswith("live_") and k not in new:
+            new[k] = v
+
+
 def merge_matches(old_matches: list, new_matches: list):
     """按 id / (season, home, away) 双键合并，去重；返回 (merged, added, updated)"""
     merged = []
@@ -134,12 +145,14 @@ def merge_matches(old_matches: list, new_matches: list):
                     or om.get("status") != nm.get("status")
                     or om.get("utc_date") != nm.get("utc_date")):
                 updated += 1
+            _carry_live(om, nm)
             merged[idx] = nm
             by_fixture[k] = idx
             continue
         fidx = by_fixture.get(k)
         if fidx is not None:
             # 同一对阵已有记录（可能是另一个来源的 id）：原位替换，不再追加
+            _carry_live(merged[fidx], nm)
             merged[fidx] = nm
             by_id[nm["id"]] = fidx
             updated += 1

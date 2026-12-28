@@ -30,6 +30,9 @@ ODDS_FIELDS = [
     "ah_c_h", "ah_c_a", "b365_ah_c_h", "b365_ah_c_a", "pin_ah_c_h", "pin_ah_c_a",
 ]
 LINE_FIELDS = ["ah_line", "ah_c_line"]
+# 未开赛比赛实时赔率（tools/fetch_upcoming_odds.py 写入）
+LIVE_ODDS_FIELDS = ["live_pin_h", "live_pin_d", "live_pin_a", "live_avg_h", "live_avg_d", "live_avg_a",
+                    "live_ou_over", "live_ou_under"]
 
 
 def expected(lid, season):
@@ -82,8 +85,19 @@ def main():
                 v = m.get(f)
                 if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
                     bad_odds += 1
+            for f in LIVE_ODDS_FIELDS:
+                v = m.get(f)
+                if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 1.0):
+                    bad_odds += 1
+            if m.get("live_books") is not None and (not isinstance(m["live_books"], int) or m["live_books"] <= 0):
+                bad_odds += 1
+            if m["status"] == "FINISHED" and any(k.startswith("live_") for k in m):
+                errors.append(f"{lid} {m['id']} 已完赛但仍带 live_* 字段")
         if bad_odds:
             errors.append(f"{lid} 有 {bad_odds} 个非法赔率/盘口值")
+        live_cov = sum(1 for m in rows if m["status"] != "FINISHED" and m.get("live_avg_h") is not None)
+        live_pin = sum(1 for m in rows if m["status"] != "FINISHED" and m.get("live_pin_h") is not None)
+        upcoming = sum(1 for m in rows if m["status"] != "FINISHED")
         fin_rows = [m for m in rows if m["status"] == "FINISHED"]
         close_cov = sum(1 for m in fin_rows if m.get("odds_c_h") is not None)
         if fin_rows and close_cov < len(fin_rows) * 0.99:
@@ -98,7 +112,7 @@ def main():
             fin = sum(1 for m in rows if m["season"] == season and m["status"] == "FINISHED")
             if season <= "2025-26" and fin != n:
                 errors.append(f"{lid} {season} 完赛 {fin}/{n}")
-        print(f"  {lid}: {len(rows)} 场 | 赛季 {sorted(by_season)} | 重复 {dup} | 收盘赔率覆盖 {close_cov}/{len(fin_rows)}")
+        print(f"  {lid}: {len(rows)} 场 | 赛季 {sorted(by_season)} | 重复 {dup} | 收盘赔率覆盖 {close_cov}/{len(fin_rows)} | 未开赛实时赔率 {live_cov}/{upcoming}（Pinnacle {live_pin}）")
 
     teams = json.loads((DATA / "teams.json").read_text(encoding="utf-8"))
     team_ids = {t["id"] for t in teams}

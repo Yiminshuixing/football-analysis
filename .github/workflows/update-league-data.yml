@@ -30,6 +30,11 @@ jobs:
           FOOTBALL_API_KEY: ${{ secrets.FOOTBALL_API_KEY }}
         run: python3 backend/data/league_data_updater.py
 
+      - name: 抓取未开赛比赛实时赔率（市场优先用）
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: python3 tools/fetch_upcoming_odds.py
+
       - name: 校验数据（场次 / 重复对阵 / 球队清单）
         run: python3 tools/validate_data.py
 
